@@ -293,14 +293,16 @@ document.addEventListener('DOMContentLoaded', () => {
     catch (e) { return 'OLD VERSION'; }
   }
 
-  // Prominent top-centre status banner: the BUILD NUMBER (clearly readable at a
-  // glance so we can confirm which build a phone is on) plus this phone's own
-  // name and whether it can see the printer — so walking up to any phone tells
-  // you instantly if it's a working relay. Colours are CVD-safe (blue vs amber
-  // + words + ✓/⚠ icons, never red/green alone).
-  (function showStatusBanner() {
+  // Build number + this phone's name shown in the bottom printer bar — out of
+  // the A4 preview area and clear of the status bar / notch (the earlier
+  // top-centre banner sat behind the clock/signal icons on some phones). The
+  // printer dot beside it already shows the connection, so this stays compact.
+  // Tap it to name this phone; CVD-safe (blue = current build, amber = old).
+  (function showBuildChip() {
+    var chip = document.getElementById('buildChip');
+    if (!chip) return;
     var v = appVersion();
-    if (!v) return;                                   // browser preview: no native bridge
+    if (!v) { chip.style.display = 'none'; return; }   // browser preview: no native bridge
 
     function deviceModel() {
       try { var m = (navigator.userAgent.match(/;\s?([^;)]+)\s+Build\//) || [])[1]; return (m || '').trim(); }
@@ -319,58 +321,32 @@ document.addEventListener('DOMContentLoaded', () => {
       var n = nativeDeviceName();                       // build 96+: same name the relay reports
       if (n) return n;
       try { n = localStorage.getItem('printDeviceName') || ''; } catch (e) {}
-      return n || deviceModel() || 'this phone';
+      return n || deviceModel() || 'phone';
     }
     function buildNum(ver) { return (String(ver).match(/build\s*(\d+)/i) || [])[1] || '?'; }
-    function isConnected() {
-      try { return !!(window.AndroidBridge && window.AndroidBridge.isPrinterConnected && window.AndroidBridge.isPrinterConnected()); }
-      catch (e) { return false; }
-    }
-
-    var bar = document.createElement('div');
-    bar.id = 'appStatusBar';
-    // top offset clears the status bar / notch (some phones draw the WebView
-    // edge-to-edge, which hid the banner under the status bar) — safe-area
-    // inset + a fixed margin so it sits a bit lower and stays visible.
-    bar.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 16px);left:50%;transform:translateX(-50%);z-index:2147483600;'
-      + 'display:flex;align-items:center;gap:9px;padding:7px 14px;border-radius:22px;color:#fff;'
-      + 'font-family:-apple-system,system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,0.30);'
-      + 'max-width:94vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;';
-    document.body.appendChild(bar);
 
     function render() {
       var ver = appVersion();
       var old = ver === 'OLD VERSION' || !ver;
-      var connected = isConnected();
-      // CVD-safe: blue = good, amber = attention. Never rely on colour alone —
-      // the ✓/⚠ glyph and the words carry the meaning too.
-      bar.style.background = old ? '#b45309' : (connected ? '#1d4ed8' : '#b45309');
-      bar.innerHTML =
-        '<span style="font-size:15px;font-weight:800;letter-spacing:.2px;">'
-          + (old ? '⚠ OLD BUILD' : ('BUILD ' + buildNum(ver))) + '</span>'
-        + '<span style="opacity:.55;font-weight:400;">|</span>'
-        + '<span style="font-size:12.5px;font-weight:600;max-width:34vw;overflow:hidden;text-overflow:ellipsis;">'
-          + deviceLabel() + '</span>'
-        + '<span style="opacity:.55;font-weight:400;">|</span>'
-        + '<span style="font-size:12.5px;font-weight:700;">'
-          + (connected ? '✓ connected' : '⚠ NOT connected') + '</span>';
+      chip.style.background = old ? '#b45309' : '#1d4ed8';   // amber = old build, blue = current
+      chip.style.color = '#fff';
+      chip.textContent = (old ? '⚠ OLD BUILD' : ('Build ' + buildNum(ver))) + ' · ' + deviceLabel();
       var t = document.querySelector('#dashModal .dash-title');
       if (t) t.textContent = '🖨 Dashboard · ' + (old ? 'OLD VERSION' : 'v' + ver);
     }
 
     render();
     setInterval(render, 4000);
-    // Tap the banner to name this phone (kept on the phone, shown here so you can
-    // tell whose phone it is at a glance — e.g. "Ravi", "Godam-1").
-    bar.addEventListener('click', function () {
+    chip.style.cursor = 'pointer';
+    chip.addEventListener('click', function (e) {
+      e.stopPropagation();                              // don't trigger the printer-bar's rediscover tap
       var cur = '';
-      try { cur = localStorage.getItem('printDeviceName') || deviceModel() || ''; } catch (e) {}
+      try { cur = localStorage.getItem('printDeviceName') || deviceModel() || ''; } catch (e2) {}
       var name = window.prompt('Name this phone (e.g. Ravi, Godam-1):', cur);
       if (name != null) {
         var val = String(name).trim();
-        try { localStorage.setItem('printDeviceName', val); } catch (e) {}
-        // build 96+: push the name to native so the relay reports it to the dashboard
-        try { if (window.AndroidBridge && window.AndroidBridge.setDeviceName) window.AndroidBridge.setDeviceName(val); } catch (e) {}
+        try { localStorage.setItem('printDeviceName', val); } catch (e2) {}
+        try { if (window.AndroidBridge && window.AndroidBridge.setDeviceName) window.AndroidBridge.setDeviceName(val); } catch (e2) {}
         render();
       }
     });
@@ -1499,6 +1475,19 @@ document.addEventListener('DOMContentLoaded', () => {
   shareBtn.addEventListener('click', function() { exportPdf('share'); });
 
   window.handleNativeFile = displayFileFromBase64;
+
+  // Chunked native-file transfer (build 99+). A phone photo/PDF is 2-6 MB, so
+  // its base64 is several MB — passing that in ONE evaluateJavascript call
+  // silently fails on Android above ~1-2 MB, which is why "the image doesn't
+  // open". The native side now streams it in 512 KB pieces: start → chunks →
+  // end. We reassemble and render only on end.
+  window._nfStart = function () { window.__nfBuf = []; };
+  window._nfChunk = function (c) { (window.__nfBuf = window.__nfBuf || []).push(c); };
+  window._nfEnd = function (name, mime) {
+    var b64 = (window.__nfBuf || []).join('');
+    window.__nfBuf = [];
+    if (b64) displayFileFromBase64(name, mime, b64);
+  };
 
   if (window._pendingFile) {
     displayFileFromBase64(window._pendingFile.name, window._pendingFile.type, window._pendingFile.data);

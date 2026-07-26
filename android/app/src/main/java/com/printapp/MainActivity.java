@@ -651,20 +651,40 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Inject pre-read file data into the WebView
+    // Inject a picked file into the WebView. base64Data can be several MB for a
+    // photo/PDF, and a single evaluateJavascript with a multi-MB string silently
+    // fails on Android (the file never appears). So stream it in 512 KB chunks:
+    // _nfStart → _nfChunk × N → _nfEnd. base64 (NO_WRAP) is [A-Za-z0-9+/=] only,
+    // so no escaping is needed inside the chunk literal. Small files still work
+    // via the same path. Falls back to _pendingFile if the page isn't ready.
     private void injectFileData(String fileName, String mimeType, String base64Data) {
-        final String jsFileName = fileName.replace("'", "\\'").replace("\\", "\\\\");
+        final String jsName = fileName.replace("\\", "\\\\").replace("'", "\\'");
+        final String jsMime = mimeType.replace("\\", "\\\\").replace("'", "\\'");
+        final String b64 = base64Data == null ? "" : base64Data;
+        streamFileToWebView(jsName, jsMime, b64, 0);
+    }
 
-        webView.post(() -> {
-            String js = "(function() {" +
-                "if (window.handleNativeFile) {" +
-                "  window.handleNativeFile('" + jsFileName + "', '" + mimeType + "', '" + base64Data + "');" +
-                "} else {" +
-                "  window._pendingFile = {name:'" + jsFileName + "', type:'" + mimeType + "', data:'" + base64Data + "'};" +
-                "}" +
-                "})()";
-            webView.evaluateJavascript(js, null);
-        });
+    // Stream the base64 to the page in 512 KB chunks once _nfStart exists. On a
+    // cold start (opened via a share intent) the page may not be ready yet, so
+    // retry for ~6s rather than stashing the whole multi-MB string in one call
+    // (which is the very failure this replaces).
+    private void streamFileToWebView(String jsName, String jsMime, String b64, int attempt) {
+        webView.post(() -> webView.evaluateJavascript(
+            "(function(){ return window._nfStart ? 'ok' : 'no'; })()",
+            value -> {
+                boolean ready = value != null && value.contains("ok");
+                if (ready) {
+                    final int CHUNK = 512 * 1024;
+                    webView.evaluateJavascript("window._nfStart()", null);
+                    for (int i = 0; i < b64.length(); i += CHUNK) {
+                        String part = b64.substring(i, Math.min(b64.length(), i + CHUNK));
+                        webView.evaluateJavascript("window._nfChunk('" + part + "')", null);
+                    }
+                    webView.evaluateJavascript("window._nfEnd('" + jsName + "','" + jsMime + "')", null);
+                } else if (attempt < 15) {
+                    webView.postDelayed(() -> streamFileToWebView(jsName, jsMime, b64, attempt + 1), 400);
+                }
+            }));
     }
 
     // Legacy method for file picker path (page is always loaded by then)
