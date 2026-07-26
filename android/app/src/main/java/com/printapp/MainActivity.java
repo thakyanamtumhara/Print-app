@@ -576,23 +576,23 @@ public class MainActivity extends AppCompatActivity {
             currentMimeType = getContentResolver().getType(fileUri);
             currentFileName = getFileName(fileUri);
 
-            // Read file data NOW while URI permission is valid
-            String[] fileData = readFileToBase64(fileUri);
-            if (fileData == null) return;
-
-            String fileName = fileData[0];
-            String mimeType = fileData[1];
-            String base64Data = fileData[2];
-
-            if (pageLoaded) {
-                // Page already loaded — inject immediately
-                injectFileData(fileName, mimeType, base64Data);
-            } else {
-                // Page still loading — store data, inject in onPageFinished
-                pendingFileName = fileName;
-                pendingMimeType = mimeType;
-                pendingBase64Data = base64Data;
-            }
+            // Read + base64 on a worker thread — a multi-MB photo/PDF read on the
+            // UI thread freezes the app (ANR). Metadata (type/name) above is cheap
+            // and stays on the UI thread.
+            final Uri fu = fileUri;
+            new Thread(() -> {
+                final String[] fileData = readFileToBase64(fu);
+                if (fileData == null) return;
+                runOnUiThread(() -> {
+                    if (pageLoaded) {
+                        injectFileData(fileData[0], fileData[1], fileData[2]);
+                    } else {
+                        pendingFileName = fileData[0];
+                        pendingMimeType = fileData[1];
+                        pendingBase64Data = fileData[2];
+                    }
+                });
+            }).start();
         }
     }
 
@@ -689,9 +689,12 @@ public class MainActivity extends AppCompatActivity {
 
     // Legacy method for file picker path (page is always loaded by then)
     private void loadFileIntoWebView(Uri uri) {
-        String[] fileData = readFileToBase64(uri);
-        if (fileData == null) return;
-        injectFileData(fileData[0], fileData[1], fileData[2]);
+        // Read + base64 off the UI thread — a big photo/PDF blocks it (ANR).
+        // injectFileData internally webView.post()s, so it's safe from here.
+        new Thread(() -> {
+            String[] fileData = readFileToBase64(uri);
+            if (fileData != null) injectFileData(fileData[0], fileData[1], fileData[2]);
+        }).start();
     }
 
     // ══════════════════════════════════════════

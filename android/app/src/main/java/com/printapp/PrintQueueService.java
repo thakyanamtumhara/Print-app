@@ -237,7 +237,12 @@ public class PrintQueueService extends Service {
             msg = shortMsg(t);
         }
 
-        if (ok) recordPrinted(id);
+        // Record as printed once it reached the printer's SPOOL — a spooled job
+        // will come out (we can't cancel it), so if the terminal ack is later
+        // lost and the server sweep re-delivers this id, wasPrinted() must catch
+        // it and suppress the reprint. Recording only on confirmed ok missed the
+        // submitted-but-unconfirmed case (a real double-print).
+        if (ok || submitted) recordPrinted(id);
         String result = (ok ? "✓ " : "✗ ") + label + " — " + msg;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("lastResult", result).apply();
         setStatus(result);

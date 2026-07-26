@@ -808,9 +808,11 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Guard: don't print while PDF is still rendering
+    // Guard: don't print while PDF is still rendering — but TELL the user, so
+    // the button doesn't feel dead.
     if (contentType === 'pdf' && !pdfRenderComplete) {
       console.log('[PRINT-DEBUG] Print BLOCKED — PDF still rendering');
+      try { if (window.AndroidBridge && window.AndroidBridge.showToast) window.AndroidBridge.showToast('Still preparing pages — try again in a moment'); } catch (e) {}
       return;
     }
 
@@ -866,9 +868,16 @@ document.addEventListener('DOMContentLoaded', () => {
           // Android native path: send data URLs directly to native bridge
           // Do NOT call buildPrintArea — it creates unnecessary hidden DOM copies
           // of large base64 images, wasting memory and causing intermittent blank pages
+          // A single image at N-up must be duplicated to fill the grid — the
+          // native tiler draws one cell per array item, so sending 1 image at
+          // "4 per sheet" printed ONE copy in the corner (the preview showed 4).
+          // Mirror the preview's Array(layout).fill for images.
+          var printImgs = (contentType === 'image' && layout > 1)
+            ? Array(layout).fill(selectedImgs[0])
+            : selectedImgs;
           console.log('[PRINT-DEBUG] Calling AndroidBridge.printDirect() layout=' + layout
-            + ' pages=' + selectedImgs.length + ' duplex=' + duplexEnabled);
-          window.AndroidBridge.printDirect(JSON.stringify(selectedImgs), layout, 1, duplexEnabled);
+            + ' pages=' + printImgs.length + ' duplex=' + duplexEnabled);
+          window.AndroidBridge.printDirect(JSON.stringify(printImgs), layout, 1, duplexEnabled);
         } else {
           // Label path: needs buildPrintArea for the DOM content
           buildPrintArea(selectedImgs, layout);
@@ -982,7 +991,27 @@ document.addEventListener('DOMContentLoaded', () => {
     container.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px';
     labelContainer.appendChild(container);
 
-    pdfjsLib.getDocument(pdfData).promise.then(function(pdf) {
+    // pdf.js is loaded from a CDN — at the godam the WiFi sometimes has the LAN
+    // + printer but no internet, so the engine can be missing. Fail with a clear
+    // message instead of throwing an uncaught ReferenceError and leaving a blank
+    // screen the operator can't recover from.
+    if (typeof pdfjsLib === 'undefined') {
+      pdfRenderComplete = true;
+      labelContainer.innerHTML =
+        '<div style="padding:32px 16px;text-align:center;color:#c00">' +
+        '<div style="font-size:15px;font-weight:600">Could not open PDF</div>' +
+        '<div style="font-size:13px;margin-top:4px;color:#888">PDF viewer not loaded (no internet). Connect to WiFi with internet once, then reopen.</div>' +
+        '</div>';
+      return;
+    }
+    var pdfTask;
+    try { pdfTask = pdfjsLib.getDocument(pdfData); }
+    catch (e) {
+      pdfRenderComplete = true;
+      labelContainer.innerHTML = '<div style="padding:32px 16px;text-align:center;color:#c00"><div style="font-size:15px;font-weight:600">Could not open PDF</div><div style="font-size:13px;margin-top:4px;color:#888">' + (e.message || e) + '</div></div>';
+      return;
+    }
+    pdfTask.promise.then(function(pdf) {
       function renderPage(num) {
         if (num > pdf.numPages) { resizeCanvas(); return; }
         pdf.getPage(num).then(function(page) {
@@ -1002,7 +1031,17 @@ document.addEventListener('DOMContentLoaded', () => {
             var orient = scaled.width > scaled.height ? 'landscape' : 'portrait';
             pageOrientations.push(orient);
             console.log('[RENDER] Page ' + num + ': canvas=' + canvas.width + 'x' + canvas.height + ' orient=' + orient);
-            pageImages.push(canvas.toDataURL('image/jpeg', 0.98));
+            var durl = canvas.toDataURL('image/jpeg', 0.95);
+            pageImages.push(durl);
+            // A 600-DPI A4 canvas is ~35M pixels (~140 MB backing store). Keeping
+            // one per page in the DOM crashes the WebView on long PDFs. Swap the
+            // canvas for a lightweight <img> of the captured JPEG (same preview)
+            // and free the canvas, so only ONE big canvas exists at a time.
+            var pimg = document.createElement('img');
+            pimg.src = durl;
+            pimg.style.cssText = 'width:100%;display:block;border-radius:4px;background:#fff';
+            try { container.replaceChild(pimg, canvas); } catch (e) {}
+            canvas.width = 0; canvas.height = 0;
             if (num === pdf.numPages) {
               pdfRenderComplete = true;
               console.log('[RENDER] All ' + pdf.numPages + ' pages rendered, pdfRenderComplete=true');
@@ -1031,12 +1070,39 @@ document.addEventListener('DOMContentLoaded', () => {
     return arr;
   }
 
+  // Many providers (Telegram, some file managers, Downloads) hand a PDF/image
+  // over with a null or "application/octet-stream" type. Branch on the mime
+  // when it's usable, else fall back to the filename extension, so the document
+  // still opens instead of dead-ending on a bare filename card.
+  function resolveMime(name, mime) {
+    var m = (mime || '').toLowerCase();
+    if (m.indexOf('image/') === 0 || m === 'application/pdf') return m;
+    var ext = (String(name || '').split('.').pop() || '').toLowerCase();
+    if (ext === 'pdf') return 'application/pdf';
+    if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif'].indexOf(ext) >= 0) {
+      return 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
+    }
+    return m || 'application/octet-stream';
+  }
+  function unsupportedCard(name) {
+    contentType = 'label';
+    pageImages = [];
+    pageOrientations = [];
+    labelContainer.innerHTML =
+      '<div style="padding:32px 16px;text-align:center;color:#555">' +
+      '<div style="font-size:15px;font-weight:600">Cannot preview this file</div>' +
+      '<div style="font-size:13px;margin-top:4px;color:#888">' + (name || '') + '</div>' +
+      '<div style="font-size:12px;margin-top:8px;color:#aaa">Only PDF and image files can be printed.</div>' +
+      '</div>';
+  }
+
   function displayFile(file) {
     clearWhiteout();
     eraserEverUsed = false;
     zoom = 1;
     applyZoom();
-    if (file.type.startsWith('image/')) {
+    var ftype = resolveMime(file.name, file.type);
+    if (ftype.startsWith('image/')) {
       contentType = 'image';
       pageImages = [];
       pageOrientations = [];
@@ -1049,21 +1115,14 @@ document.addEventListener('DOMContentLoaded', () => {
         '<div style="padding:12px;text-align:center">' +
         '<img src="' + url + '" style="max-width:100%;max-height:70vh;border-radius:4px;object-fit:contain">' +
         '</div>';
-    } else if (file.type === 'application/pdf') {
+    } else if (ftype === 'application/pdf') {
       var reader = new FileReader();
       reader.onload = function() {
         renderPdfPages({ data: new Uint8Array(reader.result) });
       };
       reader.readAsArrayBuffer(file);
     } else {
-      contentType = 'label';
-      pageImages = [];
-      pageOrientations = [];
-      labelContainer.innerHTML =
-        '<div style="padding:32px 16px;text-align:center;color:#555">' +
-        '<div style="font-size:15px;font-weight:600">' + file.name + '</div>' +
-        '<div style="font-size:13px;margin-top:4px;color:#888">' + (file.size / 1024).toFixed(1) + ' KB</div>' +
-        '</div>';
+      unsupportedCard(file.name);
     }
   }
 
@@ -1072,26 +1131,21 @@ document.addEventListener('DOMContentLoaded', () => {
     eraserEverUsed = false;
     zoom = 1;
     applyZoom();
-    if (mimeType.startsWith('image/')) {
+    var ftype = resolveMime(name, mimeType);   // providers often send null/octet-stream
+    if (ftype.startsWith('image/')) {
       contentType = 'image';
       pageOrientations = [];
-      var dataUrl = 'data:' + mimeType + ';base64,' + base64Data;
+      var dataUrl = 'data:' + ftype + ';base64,' + base64Data;
       pageImages = [dataUrl];
       initSelectedPages();
       labelContainer.innerHTML =
         '<div style="padding:12px;text-align:center">' +
         '<img src="' + dataUrl + '" style="max-width:100%;max-height:70vh;border-radius:4px;object-fit:contain">' +
         '</div>';
-    } else if (mimeType === 'application/pdf') {
+    } else if (ftype === 'application/pdf') {
       renderPdfPages({ data: base64ToUint8Array(base64Data) });
     } else {
-      contentType = 'label';
-      pageImages = [];
-      pageOrientations = [];
-      labelContainer.innerHTML =
-        '<div style="padding:32px 16px;text-align:center;color:#555">' +
-        '<div style="font-size:15px;font-weight:600">' + name + '</div>' +
-        '</div>';
+      unsupportedCard(name);
     }
   }
 

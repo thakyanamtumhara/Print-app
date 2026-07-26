@@ -1,4 +1,4 @@
-var CACHE_NAME = 'print-v18';
+var CACHE_NAME = 'print-v19';
 var ASSETS = [
   '/Print-app/',
   '/Print-app/index.html',
@@ -35,11 +35,14 @@ self.addEventListener('fetch', function(e) {
   e.respondWith(
     fetch(e.request)
       .then(function(response) {
-        // Update cache with fresh copy
-        var clone = response.clone();
-        caches.open(CACHE_NAME).then(function(cache) {
-          cache.put(e.request, clone);
-        });
+        // Only cache SUCCESSFUL same-origin responses — caching a transient
+        // GitHub Pages 5xx/404 would pin a broken app for offline users.
+        if (response && response.ok && response.type === 'basic') {
+          var clone = response.clone();
+          caches.open(CACHE_NAME).then(function(cache) {
+            cache.put(e.request, clone);
+          });
+        }
         return response;
       })
       .catch(function() {
