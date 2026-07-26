@@ -48,8 +48,13 @@ html, body {
   overflow: hidden;
 }
 
-/* ── Shipping Label ── */
+/* ── Shipping Label (default placeholder preview only) ── */
+/* A4 portrait aspect so the empty preview looks like a real A4 page — makes it
+   obvious prints come out A4, not a small square. This class exists ONLY in the
+   default demo; the moment a real file loads, labelContainer is emptied and
+   .shipping-label is gone, so loaded content is never forced to this shape. */
 .shipping-label {
+  aspect-ratio: 210 / 297;
   padding: 20px;
   font-family: 'Courier New', Courier, monospace;
   border: 2px solid #222;

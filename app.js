@@ -319,7 +319,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     var bar = document.createElement('div');
     bar.id = 'appStatusBar';
-    bar.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483600;'
+    // top offset clears the status bar / notch (some phones draw the WebView
+    // edge-to-edge, which hid the banner under the status bar) — safe-area
+    // inset + a fixed margin so it sits a bit lower and stays visible.
+    bar.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 16px);left:50%;transform:translateX(-50%);z-index:2147483600;'
       + 'display:flex;align-items:center;gap:9px;padding:7px 14px;border-radius:22px;color:#fff;'
       + 'font-family:-apple-system,system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,0.30);'
       + 'max-width:94vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;';
