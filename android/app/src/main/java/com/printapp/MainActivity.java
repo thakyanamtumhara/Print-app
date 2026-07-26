@@ -36,6 +36,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import android.net.ConnectivityManager;
@@ -108,6 +109,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Keep the app BELOW the status bar. targetSdk 35 (Android 15) forces
+        // edge-to-edge, which drew the WebView up under the clock/wifi/battery
+        // icons and merged them with the top of the page. Fit system windows so
+        // the content starts under the status bar again.
+        try { WindowCompat.setDecorFitsSystemWindows(getWindow(), true); } catch (Throwable ignored) {}
 
         // WebView without pull-to-refresh (SwipeRefreshLayout disabled)
         swipeRefreshLayout = new SwipeRefreshLayout(this);
@@ -225,8 +232,10 @@ public class MainActivity extends AppCompatActivity {
         // Start discovering printers on WiFi
         startPrinterDiscovery();
 
-        // Silent update check on launch
-        UpdateChecker.checkAsync(this, true);
+        // Update check (throttled) — also runs on resume below, so the "Update
+        // available" prompt appears reliably even when the Activity is kept
+        // alive and onCreate rarely runs again.
+        checkForUpdate();
 
         // Zero-setup: seed the baked-in dashboard config on first run, then
         // auto-enable the relay whenever the godam printer is actually reachable
@@ -304,6 +313,23 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(i);
             }
         } catch (Throwable ignored) {}
+    }
+
+    private long lastUpdatePromptAt = 0;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        checkForUpdate();
+    }
+
+    // Show the in-app "Update available" prompt whenever a newer build exists.
+    // Throttled to 30 min so it doesn't re-check on every quick resume.
+    private void checkForUpdate() {
+        long now = System.currentTimeMillis();
+        if (now - lastUpdatePromptAt < 30 * 60 * 1000) return;
+        lastUpdatePromptAt = now;
+        UpdateChecker.checkAsync(this, true);
     }
 
     // Give this phone a stable relay name on first run so the dashboard can
