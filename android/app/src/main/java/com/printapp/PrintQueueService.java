@@ -37,6 +37,11 @@ public class PrintQueueService extends Service {
     public static final String PREFS = "printqueue";
     private static final String CHANNEL = "printq";
     private static final int NOTIF_ID = 71;
+    private static final String UPDATE_CHANNEL = "printq_update";
+    private static final int UPDATE_NOTIF_ID = 72;
+    private static final long UPDATE_CHECK_MS = 3 * 60 * 60 * 1000; // check for a new build every 3h
+    private long lastUpdateCheckAt = 0;
+    private int notifiedUpdateBuild = 0;
     private static final int POLL_MS = 5000;
     private static final int ERROR_BACKOFF_MS = 15000;
 
@@ -102,6 +107,7 @@ public class PrintQueueService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         while (running) {
             long sleep = POLL_MS;
+            maybeNotifyUpdate();   // throttled to every 3h; needs no app-open
             try {
                 String base = trimSlash(prefs.getString("wodUrl", ""));
                 String token = prefs.getString("token", "");
@@ -445,6 +451,50 @@ public class PrintQueueService extends Service {
         } else {
             startForeground(NOTIF_ID, n);
         }
+    }
+
+    // Every relay phone is polling anyway, so it's the perfect place to learn
+    // about a new build WITHOUT the operator ever opening the app: check the
+    // latest build every 3h and, if we're behind, post a tap-to-update
+    // notification. Tapping opens MainActivity, whose onCreate UpdateChecker
+    // then shows the download/install dialog. Only notify once per new build.
+    private void maybeNotifyUpdate() {
+        long now = System.currentTimeMillis();
+        if (now - lastUpdateCheckAt < UPDATE_CHECK_MS) return;
+        lastUpdateCheckAt = now;
+        new Thread(() -> {
+            try {
+                int latest = UpdateChecker.latestBuild();
+                if (latest > BuildConfig.VERSION_CODE && latest != notifiedUpdateBuild) {
+                    notifiedUpdateBuild = latest;
+                    postUpdateNotification(latest);
+                }
+            } catch (Throwable ignored) {}
+        }, "printq-update").start();
+    }
+
+    private void postUpdateNotification(int latest) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(UPDATE_CHANNEL, "App updates",
+                        NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pi = PendingIntent.getActivity(this, 1, open,
+                    Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, UPDATE_CHANNEL)
+                    : new Notification.Builder(this);
+            b.setContentTitle("Print app update available")
+                    .setContentText("Build " + latest + " is ready — tap to update")
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(UPDATE_NOTIF_ID, b.build());
+        } catch (Throwable ignored) {}
     }
 
     private Notification buildNotification(String text) {

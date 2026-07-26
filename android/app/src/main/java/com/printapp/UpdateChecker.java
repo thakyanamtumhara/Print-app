@@ -34,6 +34,24 @@ public final class UpdateChecker {
 
     private UpdateChecker() {}
 
+    /**
+     * Latest available build number (GitHub, falling back to the CDN mirror),
+     * or -1 if it can't be determined. No Activity needed — the relay service
+     * calls this in the background to decide whether to post an update
+     * notification, so phones learn about updates without opening the app.
+     */
+    public static int latestBuild() {
+        try {
+            try {
+                JSONObject rel = new JSONObject(new String(httpGet(LATEST, 15000), StandardCharsets.UTF_8));
+                int b = parseBuildNumber(rel.optString("tag_name", ""));
+                if (b > 0) return b;
+            } catch (Throwable gh) { /* fall through to mirror */ }
+            JSONObject meta = new JSONObject(new String(httpGet(MIRROR_META, 15000), StandardCharsets.UTF_8));
+            return meta.optInt("build", -1);
+        } catch (Throwable t) { return -1; }
+    }
+
     public static void checkAsync(final Activity act, final boolean silentIfCurrent) {
         new Thread(new Runnable() {
             @Override public void run() { check(act, silentIfCurrent); }
