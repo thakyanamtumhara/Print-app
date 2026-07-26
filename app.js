@@ -306,8 +306,18 @@ document.addEventListener('DOMContentLoaded', () => {
       try { var m = (navigator.userAgent.match(/;\s?([^;)]+)\s+Build\//) || [])[1]; return (m || '').trim(); }
       catch (e) { return ''; }
     }
+    function nativeDeviceName() {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.getQueueConfig) {
+          var c = JSON.parse(window.AndroidBridge.getQueueConfig() || '{}');
+          return (c.deviceName || '').trim();
+        }
+      } catch (e) {}
+      return '';
+    }
     function deviceLabel() {
-      var n = '';
+      var n = nativeDeviceName();                       // build 96+: same name the relay reports
+      if (n) return n;
       try { n = localStorage.getItem('printDeviceName') || ''; } catch (e) {}
       return n || deviceModel() || 'this phone';
     }
@@ -356,7 +366,13 @@ document.addEventListener('DOMContentLoaded', () => {
       var cur = '';
       try { cur = localStorage.getItem('printDeviceName') || deviceModel() || ''; } catch (e) {}
       var name = window.prompt('Name this phone (e.g. Ravi, Godam-1):', cur);
-      if (name != null) { try { localStorage.setItem('printDeviceName', String(name).trim()); } catch (e) {} render(); }
+      if (name != null) {
+        var val = String(name).trim();
+        try { localStorage.setItem('printDeviceName', val); } catch (e) {}
+        // build 96+: push the name to native so the relay reports it to the dashboard
+        try { if (window.AndroidBridge && window.AndroidBridge.setDeviceName) window.AndroidBridge.setDeviceName(val); } catch (e) {}
+        render();
+      }
     });
   })();
 

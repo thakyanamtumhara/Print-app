@@ -122,7 +122,7 @@ public class PrintQueueService extends Service {
                         lastHealthReport = System.currentTimeMillis();
                         reportPrinterHealth(base, token, printerIp);
                     }
-                    HttpResult r = http("GET", base + "/api/print/next", token, null);
+                    HttpResult r = http("GET", base + "/api/print/next" + agentQuery(prefs), token, null);
                     if (r.code == 200 && r.body.length > 0) {
                         JSONObject job = new JSONObject(new String(r.body, StandardCharsets.UTF_8));
                         if (handleJob(job, base, token, printerIp)) {
@@ -475,6 +475,18 @@ public class PrintQueueService extends Service {
 
     private static String trimSlash(String s) {
         return s != null && s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    // Report this phone to the dashboard under its own name so several phones
+    // show up as distinct relays (not one shared "phone"). Server accepts
+    // [a-z0-9_-]{1,24}; anything else falls back to the shared "phone" bucket.
+    private static String agentQuery(SharedPreferences prefs) {
+        String raw = prefs.getString("deviceName", "");
+        String s = raw.toLowerCase().replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+        String agent = s.isEmpty() ? "phone" : ("phone-" + s);
+        if (agent.length() > 24) agent = agent.substring(0, 24).replaceAll("-+$", "");
+        try { return "?agent=" + java.net.URLEncoder.encode(agent, "UTF-8"); }
+        catch (Exception e) { return "?agent=phone"; }
     }
 
     private static String shortMsg(Throwable t) {

@@ -232,6 +232,10 @@ public class MainActivity extends AppCompatActivity {
         // auto-enable the relay whenever the godam printer is actually reachable
         autoConfigureQueue();
 
+        // Give this phone a stable name so the dashboard can list it as its own
+        // relay (default = model + short id; the banner lets you rename it).
+        ensureDeviceName();
+
         // Resume the dashboard print-queue relay if it was configured
         if (PrintQueueService.isConfigured(this)) PrintQueueService.start(this);
 
@@ -299,6 +303,24 @@ public class MainActivity extends AppCompatActivity {
                 i.setData(android.net.Uri.parse("package:" + getPackageName()));
                 startActivity(i);
             }
+        } catch (Throwable ignored) {}
+    }
+
+    // Give this phone a stable relay name on first run so the dashboard can
+    // list it individually (default = sanitized model + a short random suffix,
+    // e.g. "sm-s911b-a3f2"). The banner lets the user rename it to something
+    // friendlier ("ravi", "godam-1"); that override is stored in the same pref.
+    private void ensureDeviceName() {
+        try {
+            SharedPreferences p = getSharedPreferences(PrintQueueService.PREFS, MODE_PRIVATE);
+            if (!p.getString("deviceName", "").isEmpty()) return;
+            String model = (Build.MODEL == null ? "phone" : Build.MODEL)
+                    .toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
+            if (model.length() > 12) model = model.substring(0, 12).replaceAll("-+$", "");
+            if (model.isEmpty()) model = "phone";
+            String id = Integer.toHexString((int) (System.nanoTime() & 0xffff));
+            while (id.length() < 4) id = "0" + id;
+            p.edit().putString("deviceName", model + "-" + id).apply();
         } catch (Throwable ignored) {}
     }
 
@@ -1285,6 +1307,18 @@ public class MainActivity extends AppCompatActivity {
             return BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")";
         }
 
+        // The banner calls this so the name shown on the phone is the SAME name
+        // the relay reports to the dashboard (?agent=phone-<name>). Kept in the
+        // queue prefs so PrintQueueService reads it on every poll.
+        @JavascriptInterface
+        public void setDeviceName(String name) {
+            try {
+                String n = (name == null ? "" : name).trim();
+                getSharedPreferences(PrintQueueService.PREFS, MODE_PRIVATE)
+                    .edit().putString("deviceName", n).apply();
+            } catch (Exception ignored) {}
+        }
+
         @JavascriptInterface
         public String getQueueConfig() {
             SharedPreferences p = getSharedPreferences(PrintQueueService.PREFS, MODE_PRIVATE);
@@ -1297,6 +1331,7 @@ public class MainActivity extends AppCompatActivity {
                 o.put("enabled", p.getBoolean("enabled", false));
                 o.put("running", PrintQueueService.isRunning());
                 o.put("lastResult", p.getString("lastResult", ""));
+                o.put("deviceName", p.getString("deviceName", ""));
             } catch (Exception ignored) {}
             return o.toString();
         }
