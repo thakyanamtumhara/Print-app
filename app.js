@@ -293,19 +293,68 @@ document.addEventListener('DOMContentLoaded', () => {
     catch (e) { return 'OLD VERSION'; }
   }
 
-  (function showVersionBadge() {
+  // Prominent top-centre status banner: the BUILD NUMBER (clearly readable at a
+  // glance so we can confirm which build a phone is on) plus this phone's own
+  // name and whether it can see the printer — so walking up to any phone tells
+  // you instantly if it's a working relay. Colours are CVD-safe (blue vs amber
+  // + words + ✓/⚠ icons, never red/green alone).
+  (function showStatusBanner() {
     var v = appVersion();
-    if (!v) return;
-    var old = v === 'OLD VERSION';
-    var badge = document.createElement('div');
-    badge.id = 'appVersionBadge';
-    badge.textContent = old ? 'OLD VERSION — please update' : 'Print v' + v;
-    badge.style.cssText = 'position:fixed;left:10px;bottom:8px;z-index:60;font-size:' +
-      (old ? '13px;font-weight:700;color:#b45309;' : '11px;color:#98a1ad;') +
-      'pointer-events:none;font-family:-apple-system,system-ui,sans-serif;';
-    document.body.appendChild(badge);
-    var t = document.querySelector('#dashModal .dash-title');
-    if (t) t.textContent = '🖨 Dashboard · ' + (old ? 'OLD VERSION' : 'v' + v);
+    if (!v) return;                                   // browser preview: no native bridge
+
+    function deviceModel() {
+      try { var m = (navigator.userAgent.match(/;\s?([^;)]+)\s+Build\//) || [])[1]; return (m || '').trim(); }
+      catch (e) { return ''; }
+    }
+    function deviceLabel() {
+      var n = '';
+      try { n = localStorage.getItem('printDeviceName') || ''; } catch (e) {}
+      return n || deviceModel() || 'this phone';
+    }
+    function buildNum(ver) { return (String(ver).match(/build\s*(\d+)/i) || [])[1] || '?'; }
+    function isConnected() {
+      try { return !!(window.AndroidBridge && window.AndroidBridge.isPrinterConnected && window.AndroidBridge.isPrinterConnected()); }
+      catch (e) { return false; }
+    }
+
+    var bar = document.createElement('div');
+    bar.id = 'appStatusBar';
+    bar.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483600;'
+      + 'display:flex;align-items:center;gap:9px;padding:7px 14px;border-radius:22px;color:#fff;'
+      + 'font-family:-apple-system,system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,0.30);'
+      + 'max-width:94vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;';
+    document.body.appendChild(bar);
+
+    function render() {
+      var ver = appVersion();
+      var old = ver === 'OLD VERSION' || !ver;
+      var connected = isConnected();
+      // CVD-safe: blue = good, amber = attention. Never rely on colour alone —
+      // the ✓/⚠ glyph and the words carry the meaning too.
+      bar.style.background = old ? '#b45309' : (connected ? '#1d4ed8' : '#b45309');
+      bar.innerHTML =
+        '<span style="font-size:15px;font-weight:800;letter-spacing:.2px;">'
+          + (old ? '⚠ OLD BUILD' : ('BUILD ' + buildNum(ver))) + '</span>'
+        + '<span style="opacity:.55;font-weight:400;">|</span>'
+        + '<span style="font-size:12.5px;font-weight:600;max-width:34vw;overflow:hidden;text-overflow:ellipsis;">'
+          + deviceLabel() + '</span>'
+        + '<span style="opacity:.55;font-weight:400;">|</span>'
+        + '<span style="font-size:12.5px;font-weight:700;">'
+          + (connected ? '✓ connected' : '⚠ NOT connected') + '</span>';
+      var t = document.querySelector('#dashModal .dash-title');
+      if (t) t.textContent = '🖨 Dashboard · ' + (old ? 'OLD VERSION' : 'v' + ver);
+    }
+
+    render();
+    setInterval(render, 4000);
+    // Tap the banner to name this phone (kept on the phone, shown here so you can
+    // tell whose phone it is at a glance — e.g. "Ravi", "Godam-1").
+    bar.addEventListener('click', function () {
+      var cur = '';
+      try { cur = localStorage.getItem('printDeviceName') || deviceModel() || ''; } catch (e) {}
+      var name = window.prompt('Name this phone (e.g. Ravi, Godam-1):', cur);
+      if (name != null) { try { localStorage.setItem('printDeviceName', String(name).trim()); } catch (e) {} render(); }
+    });
   })();
 
   dashBtn.addEventListener('click', openDashModal);
