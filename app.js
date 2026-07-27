@@ -1114,13 +1114,12 @@ document.addEventListener('DOMContentLoaded', () => {
       pageOrientations = [];
       // Read as data URL for printing
       var imgReader = new FileReader();
-      imgReader.onload = function() { pageImages = [imgReader.result]; initSelectedPages(); };
+      imgReader.onload = function() {
+        pageImages = [imgReader.result];
+        initSelectedPages();
+        updatePreviewLayout();
+      };
       imgReader.readAsDataURL(file);
-      var url = URL.createObjectURL(file);
-      labelContainer.innerHTML =
-        '<div style="padding:12px;text-align:center">' +
-        '<img src="' + url + '" style="max-width:100%;max-height:calc(var(--vh) * 0.7);border-radius:4px;object-fit:contain">' +
-        '</div>';
     } else if (ftype === 'application/pdf') {
       var reader = new FileReader();
       reader.onload = function() {
@@ -1144,10 +1143,11 @@ document.addEventListener('DOMContentLoaded', () => {
       var dataUrl = 'data:' + ftype + ';base64,' + base64Data;
       pageImages = [dataUrl];
       initSelectedPages();
-      labelContainer.innerHTML =
-        '<div style="padding:12px;text-align:center">' +
-        '<img src="' + dataUrl + '" style="max-width:100%;max-height:calc(var(--vh) * 0.7);border-radius:4px;object-fit:contain">' +
-        '</div>';
+      // An image used to be dropped into the preview as a bare centred <img>,
+      // so it never showed the A4 sheet the PDF path builds — "it doesn't open
+      // the A4 layout". updatePreviewLayout already handles images (it fills
+      // the N-up grid with copies) and keeps the eraser canvas aligned.
+      updatePreviewLayout();
     } else if (ftype === 'application/pdf') {
       renderPdfPages({ data: base64ToUint8Array(base64Data) });
     } else {
