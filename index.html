@@ -138,7 +138,7 @@
   <!-- Dashboard modal: direct child of body with inline-critical styles so it
        renders full-size even if styles.css is stale or an ancestor clips -->
   <div id="dashModal" class="dash-overlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;z-index:2147483000;padding:16px;box-sizing:border-box;">
-    <div class="dash-card" style="background:#fff;border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:88vh;overflow-y:auto;box-shadow:0 8px 30px rgba(0,0,0,0.25);box-sizing:border-box;">
+    <div class="dash-card" style="background:#fff;border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:calc(var(--vh) * 0.88);overflow-y:auto;box-shadow:0 8px 30px rgba(0,0,0,0.25);box-sizing:border-box;">
       <div class="dash-title" style="font-size:18px;font-weight:600;color:#111;margin-bottom:14px;">&#128424; Dashboard</div>
       <label class="dash-label" for="dashWodUrl" style="display:block;font-size:13px;color:#555;margin:10px 0 4px;">WOD URL</label>
       <input id="dashWodUrl" class="dash-input" type="url" placeholder="https://track.sale91.com" autocapitalize="off" autocorrect="off" spellcheck="false" style="display:block;width:100%;box-sizing:border-box;padding:11px 12px;font-size:16px;border:1px solid #ccc;border-radius:9px;">
@@ -166,14 +166,15 @@
     </div>
   </div>
 
-  <!-- Fix WebView height: set pixels before overflow:hidden clips content -->
+  <!-- Fix WebView height: set pixels before overflow:hidden clips content.
+       Also publish the real viewport height as --vh, because in the Android
+       WebView every `vh` unit computes to 0px. -->
   <script>
   (function(){
+    var h=window.innerHeight||document.documentElement.clientHeight||0;
+    if(h>0)document.documentElement.style.setProperty('--vh',h+'px');
     var a=document.querySelector('.app');
-    if(a){
-      var h=window.innerHeight||document.documentElement.clientHeight||0;
-      if(h>0){a.style.height=h+'px';a.style.overflow='hidden';}
-    }
+    if(a&&h>0){a.style.height=h+'px';a.style.overflow='hidden';}
   })();
   </script>
 

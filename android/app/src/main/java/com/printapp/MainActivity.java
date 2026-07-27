@@ -23,6 +23,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
+import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -120,7 +121,13 @@ public class MainActivity extends AppCompatActivity {
         swipeRefreshLayout = new SwipeRefreshLayout(this);
         swipeRefreshLayout.setEnabled(false);
         webView = new WebView(this);
-        swipeRefreshLayout.addView(webView);
+        // MATCH_PARENT is REQUIRED, not cosmetic. Added with the default
+        // WRAP_CONTENT height the WebView runs in auto-size mode, where Chromium
+        // reports a zero-height viewport to the page: every CSS `vh` unit becomes
+        // 0px, so the picked image (max-height:70vh) rendered 0x0 and looked
+        // like it had never loaded. app.js also works around this via --vh.
+        swipeRefreshLayout.addView(webView, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(swipeRefreshLayout);
 
         // Enable remote debugging so errors are visible in chrome://inspect
@@ -369,8 +376,16 @@ public class MainActivity extends AppCompatActivity {
         } else if (requestCode == NATIVE_FILE_PICKER_REQUEST) {
             if (resultCode == Activity.RESULT_OK && data != null) {
                 Uri uri = data.getData();
+                // Some pickers (Samsung "My Files", the Recent tab) return the
+                // pick through ClipData instead of getData().
+                if (uri == null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    uri = data.getClipData().getItemAt(0).getUri();
+                }
                 if (uri != null) {
                     loadFileIntoWebView(uri);
+                } else {
+                    Log.e(TAG, "picker returned OK but no URI: " + data);
+                    Toast.makeText(this, "No file received from the picker", Toast.LENGTH_LONG).show();
                 }
             }
         }
@@ -690,10 +705,14 @@ public class MainActivity extends AppCompatActivity {
         streamFileToWebView(jsName, jsMime, b64, 0);
     }
 
-    // Stream the base64 to the page in 512 KB chunks once _nfStart exists. On a
-    // cold start (opened via a share intent) the page may not be ready yet, so
-    // retry for ~6s rather than stashing the whole multi-MB string in one call
-    // (which is the very failure this replaces).
+    // Stream the base64 to the page in 512 KB chunks once _nfStart exists. The
+    // page is often NOT ready yet: Android can kill this process while the file
+    // picker is in front, so the result arrives at a freshly-created Activity
+    // that is still fetching the PWA (~35s measured on a cold start). The old
+    // 6-second budget expired long before that and dropped the file in silence.
+    // Wait a full minute, then TELL the user instead of losing it.
+    private static final int STREAM_MAX_ATTEMPTS = 150;   // 150 x 400ms = 60s
+
     private void streamFileToWebView(String jsName, String jsMime, String b64, int attempt) {
         webView.post(() -> webView.evaluateJavascript(
             "(function(){ return window._nfStart ? 'ok' : 'no'; })()",
@@ -707,8 +726,13 @@ public class MainActivity extends AppCompatActivity {
                         webView.evaluateJavascript("window._nfChunk('" + part + "')", null);
                     }
                     webView.evaluateJavascript("window._nfEnd('" + jsName + "','" + jsMime + "')", null);
-                } else if (attempt < 15) {
+                    jsLog("file injected: " + jsName + " (" + b64.length() + " b64 chars, attempt " + attempt + ")");
+                } else if (attempt < STREAM_MAX_ATTEMPTS) {
                     webView.postDelayed(() -> streamFileToWebView(jsName, jsMime, b64, attempt + 1), 400);
+                } else {
+                    Log.e(TAG, "streamFileToWebView: page never became ready for " + jsName);
+                    Toast.makeText(MainActivity.this,
+                            "App was still loading — open the file again", Toast.LENGTH_LONG).show();
                 }
             }));
     }
@@ -719,7 +743,14 @@ public class MainActivity extends AppCompatActivity {
         // injectFileData internally webView.post()s, so it's safe from here.
         new Thread(() -> {
             String[] fileData = readFileToBase64(uri);
-            if (fileData != null) injectFileData(fileData[0], fileData[1], fileData[2]);
+            if (fileData != null) {
+                injectFileData(fileData[0], fileData[1], fileData[2]);
+            } else {
+                // A failed read used to be a Log.e and nothing else — the user
+                // just saw the picker close and no document appear.
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        "Could not read that file", Toast.LENGTH_LONG).show());
+            }
         }).start();
     }
 

@@ -14,10 +14,20 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Android WebView gives this page a ZERO-height initial containing block, so
+   every `vh` length computes to 0px (a `max-height:70vh` image renders 0x0 and
+   looks like it never loaded). window.innerHeight is correct, so JS publishes
+   it as --vh and everything on screen sizes off that. The 100vh here is only
+   the pre-JS fallback for real browsers. Print CSS still uses vh — that is the
+   paper height and must stay. */
+:root {
+  --vh: 100vh;
+}
+
 .app {
   max-width: 480px;
   margin: 0 auto;
-  min-height: 100vh;
+  min-height: var(--vh);
   display: flex;
   flex-direction: column;
   background: #f2f2f7;
@@ -705,7 +715,7 @@ html, body {
   padding: 20px;
   width: 100%;
   max-width: 360px;
-  max-height: 85vh;
+  max-height: calc(var(--vh) * 0.85);
   overflow-y: auto;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.2);
 }

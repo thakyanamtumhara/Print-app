@@ -80,16 +80,22 @@ window.onerror = function(msg, url, line, col, err) {
 // ── Fix app height for Android WebView ──
 // CSS height units can fail in WebView. Set pixels + overflow:hidden together
 // so content is never clipped before height is established.
+// Root cause of "the picked image never opens": the WebView reports a
+// zero-height initial containing block, so EVERY `vh` unit computes to 0px.
+// The preview <img> was sized with max-height:70vh, i.e. max-height:0 — it
+// loaded fine and then rendered 0x0, with no error to show for it.
+// window.innerHeight is correct, so publish it as --vh and size off that.
 (function() {
   function fixHeight() {
+    var h = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (h <= 0) return;
+    document.documentElement.style.setProperty('--vh', h + 'px');
     var el = document.querySelector('.app');
-    if (el) {
-      var h = window.innerHeight || 0;
-      if (h > 0) { el.style.height = h + 'px'; el.style.overflow = 'hidden'; }
-    }
+    if (el) { el.style.height = h + 'px'; el.style.overflow = 'hidden'; }
   }
   fixHeight();
   window.addEventListener('resize', fixHeight);
+  window.addEventListener('orientationchange', fixHeight);
   window.addEventListener('load', fixHeight);
 })();
 
@@ -1113,7 +1119,7 @@ document.addEventListener('DOMContentLoaded', () => {
       var url = URL.createObjectURL(file);
       labelContainer.innerHTML =
         '<div style="padding:12px;text-align:center">' +
-        '<img src="' + url + '" style="max-width:100%;max-height:70vh;border-radius:4px;object-fit:contain">' +
+        '<img src="' + url + '" style="max-width:100%;max-height:calc(var(--vh) * 0.7);border-radius:4px;object-fit:contain">' +
         '</div>';
     } else if (ftype === 'application/pdf') {
       var reader = new FileReader();
@@ -1140,7 +1146,7 @@ document.addEventListener('DOMContentLoaded', () => {
       initSelectedPages();
       labelContainer.innerHTML =
         '<div style="padding:12px;text-align:center">' +
-        '<img src="' + dataUrl + '" style="max-width:100%;max-height:70vh;border-radius:4px;object-fit:contain">' +
+        '<img src="' + dataUrl + '" style="max-width:100%;max-height:calc(var(--vh) * 0.7);border-radius:4px;object-fit:contain">' +
         '</div>';
     } else if (ftype === 'application/pdf') {
       renderPdfPages({ data: base64ToUint8Array(base64Data) });
@@ -1540,7 +1546,17 @@ document.addEventListener('DOMContentLoaded', () => {
   window._nfEnd = function (name, mime) {
     var b64 = (window.__nfBuf || []).join('');
     window.__nfBuf = [];
-    if (b64) displayFileFromBase64(name, mime, b64);
+    console.log('[FILE] native sent ' + b64.length + ' b64 chars: ' + name + ' (' + mime + ')');
+    if (b64) {
+      displayFileFromBase64(name, mime, b64);
+    } else {
+      labelContainer.innerHTML =
+        '<div style="padding:32px 16px;text-align:center;color:#555">' +
+        '<div style="font-size:15px;font-weight:600">Could not read that file</div>' +
+        '<div style="font-size:13px;margin-top:4px;color:#888">' + (name || '') + '</div>' +
+        '<div style="font-size:12px;margin-top:8px;color:#aaa">Open it again, or pick it from a different folder.</div>' +
+        '</div>';
+    }
   };
 
   if (window._pendingFile) {
