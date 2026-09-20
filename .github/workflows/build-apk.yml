@@ -24,6 +24,13 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The ubuntu-latest runner image dropped the obsolete legacy "tools"
+          # SDK package, which this action installs by default → "Failed to
+          # find package 'tools'" (broke build 109, 20-Sep-2026). Install
+          # nothing here; the Gradle build fetches the exact platform +
+          # build-tools it needs through the SDK the action sets up.
+          packages: ''
 
       - name: Setup Gradle wrapper
         working-directory: android
