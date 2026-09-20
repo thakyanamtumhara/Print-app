@@ -120,15 +120,28 @@ public class PrintQueueService extends Service {
                     // the printer (left the godam WiFi / printer off) must not
                     // claim jobs — it would fail them while an on-site phone
                     // sits idle — and must not stamp its bogus printer state
-                    // over the on-site phone's health reports. Pause both.
-                    setStatus("Print queue: printer not reachable — paused (on godam WiFi?)");
+                    // over the on-site phone's health reports.
+                    //
+                    // But it must NOT go silent either: a phone sitting here,
+                    // on the godam WiFi with the printer switched off, used to
+                    // stop talking to the server entirely, so the dashboard
+                    // could only say "phone off OR printer off" — nobody could
+                    // tell which. So we send a heartbeat-only poll that claims
+                    // nothing (idle=1) but reports "I'm here, I can't reach the
+                    // printer" (pstate=unreachable). The dashboard then says
+                    // exactly that: the phone is fine, the PRINTER is the fault.
+                    setStatus("Print queue: printer not reachable — on godam WiFi, printer OFF? (reported)");
+                    try { http("GET", base + "/api/print/next" + agentQuery(prefs) + "&idle=1&pstate=unreachable", token, null); }
+                    catch (Throwable ignore) {}
                     sleep = ERROR_BACKOFF_MS;
                 } else {
                     if (System.currentTimeMillis() - lastHealthReport > 60000) {
                         lastHealthReport = System.currentTimeMillis();
                         reportPrinterHealth(base, token, printerIp);
                     }
-                    HttpResult r = http("GET", base + "/api/print/next" + agentQuery(prefs), token, null);
+                    // pstate=ok clears any stale "unreachable" the moment this
+                    // phone can print again.
+                    HttpResult r = http("GET", base + "/api/print/next" + agentQuery(prefs) + "&pstate=ok", token, null);
                     if (r.code == 200 && r.body.length > 0) {
                         JSONObject job = new JSONObject(new String(r.body, StandardCharsets.UTF_8));
                         if (handleJob(job, base, token, printerIp)) {
