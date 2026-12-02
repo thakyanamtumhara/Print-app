@@ -690,6 +690,7 @@
       lc.querySelector('.rp-drop').onclick = function () { var b = document.getElementById('openFileBtn'); if (b) b.click(); };
     }
     setTimeout(checkVersion, 2500);
+    setInterval(function () { if (!document.hidden) checkVersion(); }, 30 * 60 * 1000);
   }
 
   window.PrintRemote = {

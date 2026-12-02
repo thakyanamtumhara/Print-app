@@ -1,5 +1,5 @@
 var CACHE = 'print-app';
-var V = '2026.12.02.9';
+var V = '2026.12.02.10';
 var BASE = self.registration.scope;
 var SHELL = [
   '',
