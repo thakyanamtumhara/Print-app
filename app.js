@@ -30,11 +30,28 @@ if ('serviceWorker' in navigator) {
   document.body.appendChild(debugEl);
 
   var debugBtn = document.createElement('div');
-  debugBtn.textContent = 'DBG';
-  debugBtn.style.cssText = 'position:fixed;top:6px;right:6px;background:rgba(255,0,0,0.8);color:#fff;font:bold 12px sans-serif;padding:5px 10px;border-radius:10px;z-index:100000;cursor:pointer;';
-  debugBtn.addEventListener('click', function() {
+  debugBtn.id = 'updateBtn';
+  debugBtn.textContent = '⟳ Update';
+  debugBtn.style.cssText = 'position:fixed;top:6px;right:6px;background:#1d4ed8;color:#fff;font:bold 13px sans-serif;padding:7px 12px;border-radius:12px;z-index:100000;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;';
+  var pressTimer = null, longPressed = false;
+  function toggleDebug() {
     debugEl.style.display = debugEl.style.display === 'none' ? 'block' : 'none';
     if (debugEl.style.display === 'block') refreshDisplay();
+  }
+  debugBtn.addEventListener('pointerdown', function() {
+    longPressed = false;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(function() { longPressed = true; toggleDebug(); }, 900);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(ev) {
+    debugBtn.addEventListener(ev, function() { clearTimeout(pressTimer); });
+  });
+  debugBtn.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+  debugBtn.addEventListener('click', function() {
+    if (longPressed) { longPressed = false; return; }
+    if (debugEl.style.display === 'block') { toggleDebug(); return; }
+    if (window.PrintRemote && window.PrintRemote.updateNow) window.PrintRemote.updateNow(debugBtn);
+    else location.reload();
   });
   document.body.appendChild(debugBtn);
 

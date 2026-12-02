@@ -484,38 +484,64 @@
     if (!mine) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j || !j.v || j.v === mine) return;
-      var st = window.PrintApp && window.PrintApp.state();
-      var idle = st && st.contentType === 'label' && !sending && !(current && !FINAL[current.status]) && !(sheet && sheet.classList.contains('show'));
+      var idle = isIdle();
       var tried = null;
       try { tried = JSON.parse(sessionStorage.getItem('rpAutoUpd') || 'null'); } catch (e) {}
       var fresh = tried && tried.v === j.v && Date.now() - tried.at < 15 * 60 * 1000;
       if (idle && !fresh) {
         try { sessionStorage.setItem('rpAutoUpd', JSON.stringify({ v: j.v, at: Date.now() })); } catch (e) {}
-        applyUpdate();
+        applyUpdate(true, j);
         return;
       }
+      showUpdateBar(j);
+    }).catch(function () {});
+  }
+  function isIdle() {
+    var st = window.PrintApp && window.PrintApp.state();
+    return !!(st && st.contentType === 'label' && !sending && !(current && !FINAL[current.status]) && !(sheet && sheet.classList.contains('show')));
+  }
+  function showUpdateBar(j) {
       var b = document.getElementById('rpUpdate');
       if (b) return;
       b = document.createElement('div');
       b.id = 'rpUpdate';
       b.className = 'rp-update';
       b.textContent = 'New version ready' + (j.note ? ' · ' + j.note : '') + ' · tap to update';
-      b.onclick = function () { b.textContent = 'Updating…'; applyUpdate(); };
+      b.onclick = function () { b.textContent = 'Updating…'; applyUpdate(false, j); };
       document.body.appendChild(b);
-    }).catch(function () {});
   }
 
   var updating = false;
-  function applyUpdate() {
+  function applyUpdate(auto, j) {
     if (updating) return;
     updating = true;
-    var done = function () { location.reload(); };
+    var once = false;
+    var done = function () {
+      if (once) return;
+      once = true;
+      if (auto && !isIdle()) { updating = false; showUpdateBar(j); return; }
+      location.reload();
+    };
     if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       var ch = new MessageChannel();
       ch.port1.onmessage = done;
       navigator.serviceWorker.controller.postMessage({ type: 'refresh' }, [ch.port2]);
       setTimeout(done, 6000);
     } else done();
+  }
+
+  var armedAt = 0;
+  function updateNow(btn) {
+    if (!isIdle() && Date.now() - armedAt > 4000) {
+      armedAt = Date.now();
+      if (btn) { btn.textContent = 'Tap again'; setTimeout(function () { btn.textContent = '⟳ Update'; }, 4000); }
+      toast('The open file will close. Tap Update again to update now.');
+      return;
+    }
+    if (btn) btn.textContent = 'Updating…';
+    try { if (window.AndroidBridge && window.AndroidBridge.checkForUpdate) window.AndroidBridge.checkForUpdate(); } catch (e) {}
+    try { sessionStorage.setItem('rpUpdatedFrom', window.PRINT_WEB_VERSION || ''); } catch (e) {}
+    applyUpdate(false, null);
   }
 
   function wireDrop() {
@@ -573,6 +599,9 @@
     var open = jobs.filter(function (j) { return !FINAL[j.status] && Date.now() - j.at < 13 * 3600 * 1000; }).pop();
     if (open && key()) follow(open, open.status || 'queued');
     wireDrop();
+    var from = null;
+    try { from = sessionStorage.getItem('rpUpdatedFrom'); sessionStorage.removeItem('rpUpdatedFrom'); } catch (e) {}
+    if (from !== null) setTimeout(function () { toast(from && from !== window.PRINT_WEB_VERSION ? '✓ Updated to v' + window.PRINT_WEB_VERSION : '✓ Up to date · v' + window.PRINT_WEB_VERSION); }, 600);
     var lc = document.getElementById('labelContainer');
     var st0 = window.PrintApp && window.PrintApp.state();
     if (!inApk() && lc && st0 && st0.contentType === 'label') {
@@ -585,6 +614,7 @@
   window.PrintRemote = {
     directAvailable: directAvailable,
     useInternet: useInternet,
+    updateNow: updateNow,
     printClicked: printClicked,
     renderBar: renderBar,
     openSheet: openSheet,
