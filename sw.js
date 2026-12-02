@@ -1,5 +1,5 @@
 var CACHE = 'print-app';
-var V = '2026.12.02.2';
+var V = '2026.12.02.3';
 var BASE = self.registration.scope;
 var SHELL = [
   '',
@@ -58,15 +58,17 @@ self.addEventListener('fetch', function (e) {
   var keyUrl = isPage ? BASE : req.url;
   e.respondWith(caches.open(CACHE).then(function (c) {
     return c.match(keyUrl).then(function (hit) {
-      var net = fetch(req).then(function (r) {
-        if (r && r.ok && r.type === 'basic') c.put(keyUrl, r.clone());
-        return r;
-      });
+      var fromNet = function () {
+        return fetch(req).then(function (r) {
+          if (r && r.ok && r.type === 'basic') c.put(keyUrl, r.clone());
+          return r;
+        });
+      };
       if (hit) {
-        if (isPage) e.waitUntil(net.catch(function () {}));
+        if (isPage) e.waitUntil(fromNet().catch(function () {}));
         return hit;
       }
-      return net.catch(function () { return c.match(BASE); });
+      return fromNet().catch(function () { return isPage ? c.match(BASE) : Response.error(); });
     });
   }));
 });

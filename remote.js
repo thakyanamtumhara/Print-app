@@ -447,7 +447,7 @@
     } else if (j.status === 'cancelled') {
       show('✕', 'Cancelled · not printed', nm, 'OK', function () { current = null; hide(); }, null, null, '');
     } else if (j.status === 'error') {
-      show('⚠', 'Not printed', plainReason(j.message), 'Send again', function () { current = null; printClicked(); }, 'Close', function () { current = null; hide(); }, 'amber');
+      show('⚠', 'Not printed', plainReason(j.message), 'Send again', function () { current = null; printClicked(); }, '✕', function () { current = null; hide(); }, 'amber');
     } else {
       show('?', 'Could not check this print', nm, 'OK', function () { current = null; hide(); }, null, null, 'amber');
     }
@@ -472,7 +472,11 @@
 
   function offerAfterDirectFail(msg) {
     lastFail = msg || '';
-    show('⚠', 'Printing here failed', lastFail.slice(0, 120), 'Send through internet', function () { hide(); printClicked(); }, 'Close', hide, 'amber');
+    if (/job/i.test(lastFail)) {
+      show('⚠', 'The printer took it but did not confirm', 'Look at the printer before sending again.', 'OK', hide, null, null, 'amber');
+      return;
+    }
+    show('⚠', 'Printing here failed', lastFail.slice(0, 120), 'Send through internet', function () { hide(); printClicked(); }, '✕', hide, 'amber');
   }
 
   function checkVersion() {
