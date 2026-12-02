@@ -13,10 +13,22 @@
   }
   function key() { return ls('printKey') || ''; }
   function inApk() { try { return !!(window.AndroidBridge && window.AndroidBridge.isAndroid()); } catch (e) { return false; } }
+  var directBadUntil = 0;
+  function nsdFound() { try { return !!window.AndroidBridge.isPrinterConnected(); } catch (e) { return false; } }
   function directAvailable() {
     if (!inApk()) return false;
-    try { if (window.AndroidBridge.isPrinterConnected()) return true; } catch (e) {}
-    return !!(ready && ready.here && Date.now() - readyAt < 45000);
+    if (key() && Date.now() < directBadUntil) return false;
+    var fresh = ready && Date.now() - readyAt < 45000;
+    if (fresh && key() && qcfg().running) return !!ready.here;
+    if (nsdFound()) return true;
+    return !!(fresh && ready.here);
+  }
+  function trail() {
+    var fresh = ready && Date.now() - readyAt < 45000;
+    return ' [here=' + (fresh ? (ready.here ? 1 : 0) : '?') + ' nsd=' + (nsdFound() ? 1 : 0) + ' relay=' + (qcfg().running ? 1 : 0) + ' key=' + (key() ? 1 : 0) + ']';
+  }
+  function beforeSend(m) {
+    return /printer not responding|failed to connect|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|No route to host|Network is unreachable|connect timed out|Unable to resolve host/i.test(m || '');
   }
   function qcfg() {
     try { return JSON.parse(window.AndroidBridge.getQueueConfig() || '{}') || {}; } catch (e) { return {}; }
@@ -91,11 +103,39 @@
         paired: !!key(), relay: !!cfg.running
       };
       if (extra) for (var x in extra) body[x] = extra[x];
-      var xr = new XMLHttpRequest();
-      xr.open('POST', API + '/api/print/k/report', true);
-      xr.setRequestHeader('Content-Type', 'application/json');
-      xr.send(JSON.stringify(body));
+      body._at = Date.now();
+      var q = repQ();
+      q.push(body);
+      ls('rpRepQ', JSON.stringify(q.slice(-20)));
+      flushReports();
     } catch (e) {}
+  }
+  function repQ() {
+    try { var q = JSON.parse(ls('rpRepQ') || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; }
+  }
+  var flushing = false;
+  function flushReports() {
+    if (flushing) return;
+    var q = repQ();
+    if (!q.length) return;
+    flushing = true;
+    var body = {};
+    for (var k in q[0]) if (k !== '_at') body[k] = q[0][k];
+    if (q[0]._at && Date.now() - q[0]._at > 120000 && body.t !== 'hello') body.msg = (body.msg + ' (at ' + hhmm(q[0]._at) + ')').slice(0, 300);
+    var xr = new XMLHttpRequest();
+    xr.open('POST', API + '/api/print/k/report', true);
+    xr.timeout = 15000;
+    xr.setRequestHeader('Content-Type', 'application/json');
+    xr.onload = function () {
+      flushing = false;
+      if (xr.status === 429 || xr.status >= 500) return;
+      var rest = repQ();
+      if (rest.length && rest[0]._at === q[0]._at && rest[0].t === q[0].t) rest.shift();
+      ls('rpRepQ', rest.length ? JSON.stringify(rest) : null);
+      if (rest.length) flushReports();
+    };
+    xr.onerror = xr.ontimeout = function () { flushing = false; };
+    xr.send(JSON.stringify(body));
   }
 
   var card, cardIcon, cardText, cardSub, cardBtn, cardBtn2, sheet, codeInput, nameInput, sheetMsg, sheetGo;
@@ -639,8 +679,16 @@
     var origResult = window.onPrintResult;
     window.onPrintResult = function (ok, msg) {
       if (origResult) origResult(ok, msg);
-      if (!ok) report('direct_fail', msg || '');
-      if (!ok && key()) offerAfterDirectFail(msg);
+      if (ok) return;
+      report('direct_fail', (msg || '') + trail());
+      if (beforeSend(msg) && inApk() && !ls('printAutoBlocked')) {
+        directBadUntil = Date.now() + 120000;
+        renderBar();
+        show('⏳', 'Printer did not answer here · sending through internet…', '', null, null, null, null, 'blue');
+        printClicked();
+        return;
+      }
+      if (key()) offerAfterDirectFail(msg);
     };
     var fromHash = function () {
       var m = /#pair=(\d{6})/.exec(location.hash || '');
@@ -674,7 +722,8 @@
     window.addEventListener('unhandledrejection', function (e) { report('jserr', 'promise: ' + String(e.reason && e.reason.message || e.reason || '').slice(0, 200)); });
     setTimeout(function () {
       var today = new Date().toISOString().slice(0, 10);
-      if (ls('rpHello') !== today) { ls('rpHello', today); report('hello', ''); }
+      var hk = today + '|' + (window.PRINT_WEB_VERSION || '');
+      if (ls('rpHello') !== hk) { ls('rpHello', hk); report('hello', ''); }
       try {
         var nav = performance.getEntriesByType('navigation')[0];
         if (nav && nav.domContentLoadedEventEnd > 3000) report('slow_open', '', { ms: nav.domContentLoadedEventEnd });
@@ -691,6 +740,9 @@
     }
     setTimeout(checkVersion, 2500);
     setInterval(function () { if (!document.hidden) checkVersion(); }, 30 * 60 * 1000);
+    setTimeout(flushReports, 3000);
+    setInterval(flushReports, 60000);
+    window.addEventListener('online', flushReports);
   }
 
   window.PrintRemote = {
