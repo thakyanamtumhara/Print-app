@@ -1,52 +1,72 @@
-var CACHE_NAME = 'print-v21';
-var ASSETS = [
-  '/Print-app/',
-  '/Print-app/index.html',
-  '/Print-app/styles.css',
-  '/Print-app/app.js',
-  '/Print-app/icon-192.png',
-  '/Print-app/icon-512.png'
-];
+var CACHE = 'print-app';
+var V = '2026.12.02.2';
+var BASE = self.registration.scope;
+var SHELL = [
+  '',
+  'index.html',
+  'styles.css?v=' + V,
+  'app.js?v=' + V,
+  'remote.js?v=' + V,
+  'manifest.json',
+  'icon-192.png',
+  'icon-512.png',
+  'vendor/pdf.min.js?v=3.11.174',
+  'vendor/pdf.worker.min.js?v=3.11.174'
+].map(function (p) { return BASE + p; });
 
-// Install – cache app shell
-self.addEventListener('install', function(e) {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then(function(cache) { return cache.addAll(ASSETS); })
-  );
+function fill(cache, reload) {
+  return Promise.all(SHELL.map(function (u) {
+    return fetch(u, { cache: reload ? 'reload' : 'default' }).then(function (r) {
+      if (r && r.ok) return cache.put(u, r);
+    }).catch(function () {});
+  }));
+}
+
+self.addEventListener('install', function (e) {
+  e.waitUntil(caches.open(CACHE).then(function (c) { return fill(c, true); }));
   self.skipWaiting();
 });
 
-// Activate – delete ALL old caches
-self.addEventListener('activate', function(e) {
-  e.waitUntil(
-    caches.keys().then(function(keys) {
-      return Promise.all(
-        keys.filter(function(k) { return k !== CACHE_NAME; })
-            .map(function(k) { return caches.delete(k); })
-      );
-    })
-  );
+self.addEventListener('activate', function (e) {
+  e.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () {
+    return caches.open(CACHE).then(function (c) {
+      return c.keys().then(function (reqs) {
+        return Promise.all(reqs.filter(function (r) { return SHELL.indexOf(r.url) < 0; }).map(function (r) { return c.delete(r); }));
+      });
+    });
+  }));
   self.clients.claim();
 });
 
-// Fetch – network first, fall back to cache
-// This ensures deploys are picked up immediately
-self.addEventListener('fetch', function(e) {
-  e.respondWith(
-    fetch(e.request)
-      .then(function(response) {
-        // Only cache SUCCESSFUL same-origin responses — caching a transient
-        // GitHub Pages 5xx/404 would pin a broken app for offline users.
-        if (response && response.ok && response.type === 'basic') {
-          var clone = response.clone();
-          caches.open(CACHE_NAME).then(function(cache) {
-            cache.put(e.request, clone);
-          });
-        }
-        return response;
-      })
-      .catch(function() {
-        return caches.match(e.request);
-      })
-  );
+self.addEventListener('message', function (e) {
+  if (!e.data || e.data.type !== 'refresh') return;
+  var port = e.ports && e.ports[0];
+  e.waitUntil(caches.open(CACHE).then(function (c) { return fill(c, true); }).then(function () {
+    if (port) port.postMessage('ok');
+  }));
+});
+
+self.addEventListener('fetch', function (e) {
+  var req = e.request;
+  if (req.method !== 'GET') return;
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (/version\.json$/.test(url.pathname)) return;
+  var isPage = req.mode === 'navigate';
+  var keyUrl = isPage ? BASE : req.url;
+  e.respondWith(caches.open(CACHE).then(function (c) {
+    return c.match(keyUrl).then(function (hit) {
+      var net = fetch(req).then(function (r) {
+        if (r && r.ok && r.type === 'basic') c.put(keyUrl, r.clone());
+        return r;
+      });
+      if (hit) {
+        if (isPage) e.waitUntil(net.catch(function () {}));
+        return hit;
+      }
+      return net.catch(function () { return c.match(BASE); });
+    });
+  }));
 });

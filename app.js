@@ -21,6 +21,7 @@ if ('serviceWorker' in navigator) {
     try { localStorage.setItem(LOG_KEY, JSON.stringify(logEntries)); } catch(e) {}
   }
 
+  var saveTimer = null;
   var logEntries = loadLogs(); // [{t: timestamp, m: message}]
 
   var debugEl = document.createElement('div');
@@ -59,7 +60,8 @@ if ('serviceWorker' in navigator) {
     var msg = prefix + parts.join(' ');
     logEntries.push({ t: Date.now(), m: msg });
     if (logEntries.length > LOG_MAX) logEntries = logEntries.slice(-LOG_MAX);
-    saveLogs();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveLogs, 1500);
     if (debugEl.style.display !== 'none') refreshDisplay();
   }
 
@@ -71,6 +73,24 @@ if ('serviceWorker' in navigator) {
   console.error = function() { origErr.apply(console, arguments); addLine('ERR ', arguments); };
   console.warn = function() { origWarn.apply(console, arguments); addLine('WRN ', arguments); };
 })();
+
+var _pdfJsP = null;
+function loadPdfJs() {
+  if (typeof pdfjsLib !== 'undefined') return Promise.resolve();
+  if (_pdfJsP) return _pdfJsP;
+  _pdfJsP = new Promise(function (res, rej) {
+    var s = document.createElement('script');
+    s.src = 'vendor/pdf.min.js?v=3.11.174';
+    s.onload = function () {
+      try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js?v=3.11.174'; } catch (e) {}
+      res();
+    };
+    s.onerror = function () { _pdfJsP = null; rej(new Error('pdf.js not loaded')); };
+    document.head.appendChild(s);
+  });
+  return _pdfJsP;
+}
+window.addEventListener('load', function () { setTimeout(function () { loadPdfJs().catch(function () {}); }, 1200); });
 
 // ── Global error handler (visible in logcat via console.error) ──
 window.onerror = function(msg, url, line, col, err) {
@@ -130,6 +150,9 @@ document.addEventListener('DOMContentLoaded', () => {
   var contentType = 'label'; // 'label' | 'pdf' | 'image'
   var selectedPages = [];  // boolean array — true = page selected for printing
   var pdfRenderComplete = true; // false while PDF pages are still rendering
+  var origPdf = null;
+  var pageSizes = [];
+  var fileName = '';
   var duplexEnabled = false; // both-side printing
   var lastPrintProgressAt = 0;
   var eraserEnabled = false;
@@ -178,10 +201,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.updatePrinterConnected = function(connected) {
     updatePrinterStatus(connected ? 'connected' : 'disconnected');
+    if (window.PrintRemote) window.PrintRemote.renderBar();
   };
 
   // Poll every 5s (only useful when Android bridge is present)
-  setInterval(checkPrinter, 5000);
+  function checkPrinterAndBar() {
+    checkPrinter();
+    if (window.PrintRemote) window.PrintRemote.renderBar();
+  }
+  setInterval(checkPrinterAndBar, 5000);
   checkPrinter();
 
   // Tap printer bar to retry discovery when printer not found
@@ -308,7 +336,11 @@ document.addEventListener('DOMContentLoaded', () => {
     var chip = document.getElementById('buildChip');
     if (!chip) return;
     var v = appVersion();
-    if (!v) { chip.style.display = 'none'; return; }   // browser preview: no native bridge
+    if (!v) {
+      chip.style.background = '#1d4ed8'; chip.style.color = '#fff';
+      chip.textContent = 'v' + (window.PRINT_WEB_VERSION || '?');
+      return;
+    }
 
     function deviceModel() {
       try { var m = (navigator.userAgent.match(/;\s?([^;)]+)\s+Build\//) || [])[1]; return (m || '').trim(); }
@@ -814,6 +846,11 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    if (window.PrintRemote && window.PrintRemote.useInternet()) {
+      window.PrintRemote.printClicked();
+      return;
+    }
+
     // Guard: don't print while PDF is still rendering — but TELL the user, so
     // the button doesn't feel dead.
     if (contentType === 'pdf' && !pdfRenderComplete) {
@@ -987,10 +1024,11 @@ document.addEventListener('DOMContentLoaded', () => {
     clearWhiteout();
   }
 
-  function renderPdfPages(pdfData) {
+  function renderPdfPages(pdfData, retried) {
     labelContainer.innerHTML = '';
     pageImages = [];
     pageOrientations = [];
+    pageSizes = [];
     contentType = 'pdf';
     pdfRenderComplete = false;
     var container = document.createElement('div');
@@ -1001,6 +1039,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // + printer but no internet, so the engine can be missing. Fail with a clear
     // message instead of throwing an uncaught ReferenceError and leaving a blank
     // screen the operator can't recover from.
+    if (typeof pdfjsLib === 'undefined' && !retried) {
+      labelContainer.innerHTML = '<div style="padding:32px 16px;text-align:center;color:#888;font-size:14px">Opening PDF…</div>';
+      loadPdfJs().then(function () { renderPdfPages(pdfData, true); }, function () { renderPdfPages(pdfData, true); });
+      return;
+    }
     if (typeof pdfjsLib === 'undefined') {
       pdfRenderComplete = true;
       labelContainer.innerHTML =
@@ -1023,7 +1066,8 @@ document.addEventListener('DOMContentLoaded', () => {
         pdf.getPage(num).then(function(page) {
           var containerWidth = labelContainer.offsetWidth - 16;
           var vp = page.getViewport({ scale: 1 });
-          var scale = Math.min(4960 / vp.width, 10); // 600 DPI (A4) for max print quality
+          pageSizes[num - 1] = [vp.width, vp.height];
+          var scale = Math.min(2480 / vp.width, 10);
           console.log('[RENDER] Page ' + num + ': vp=' + vp.width.toFixed(0) + 'x' + vp.height.toFixed(0) + ' scale=' + scale.toFixed(2));
           var scaled = page.getViewport({ scale: scale });
 
@@ -1103,6 +1147,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function displayFile(file) {
+    origPdf = null;
+    fileName = file && file.name || '';
     clearWhiteout();
     eraserEverUsed = false;
     zoom = 1;
@@ -1123,7 +1169,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (ftype === 'application/pdf') {
       var reader = new FileReader();
       reader.onload = function() {
-        renderPdfPages({ data: new Uint8Array(reader.result) });
+        var u8 = new Uint8Array(reader.result);
+        origPdf = u8.slice(0);
+        renderPdfPages({ data: u8 });
       };
       reader.readAsArrayBuffer(file);
     } else {
@@ -1132,6 +1180,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function displayFileFromBase64(name, mimeType, base64Data) {
+    origPdf = null;
+    fileName = name || '';
     clearWhiteout();
     eraserEverUsed = false;
     zoom = 1;
@@ -1149,7 +1199,9 @@ document.addEventListener('DOMContentLoaded', () => {
       // the N-up grid with copies) and keeps the eraser canvas aligned.
       updatePreviewLayout();
     } else if (ftype === 'application/pdf') {
-      renderPdfPages({ data: base64ToUint8Array(base64Data) });
+      var u8b = base64ToUint8Array(base64Data);
+      origPdf = u8b.slice(0);
+      renderPdfPages({ data: u8b });
     } else {
       unsupportedCard(name);
     }
@@ -1533,6 +1585,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ── Share PDF button ──
   shareBtn.addEventListener('click', function() { exportPdf('share'); });
+
+  window.PrintApp = {
+    state: function () {
+      return {
+        contentType: contentType, pageImages: pageImages, selected: selectedPages,
+        layout: parseInt(layoutSelect.value, 10) || 1, eraser: eraserEverUsed,
+        ready: pdfRenderComplete, duplex: duplexEnabled, origPdf: origPdf,
+        pageSizes: pageSizes, name: fileName
+      };
+    },
+    bake: function () { bakeStrokes(); },
+    toast: function (m, bad) { showToast(m, bad); },
+    openFile: function (f) { displayFile(f); }
+  };
 
   window.handleNativeFile = displayFileFromBase64;
 
