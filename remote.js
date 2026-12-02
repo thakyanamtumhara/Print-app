@@ -14,7 +14,35 @@
   function key() { return ls('printKey') || ''; }
   function inApk() { try { return !!(window.AndroidBridge && window.AndroidBridge.isAndroid()); } catch (e) { return false; } }
   function directAvailable() {
-    try { return inApk() && !!window.AndroidBridge.isPrinterConnected(); } catch (e) { return false; }
+    if (!inApk()) return false;
+    try { if (window.AndroidBridge.isPrinterConnected()) return true; } catch (e) {}
+    return !!(ready && ready.here && Date.now() - readyAt < 45000);
+  }
+  function qcfg() {
+    try { return JSON.parse(window.AndroidBridge.getQueueConfig() || '{}') || {}; } catch (e) { return {}; }
+  }
+  var autoTried = 0;
+  function autoPair() {
+    return new Promise(function (resolve) {
+      if (!inApk() || key() || ls('printAutoBlocked')) return resolve(!!key());
+      var cfg = qcfg();
+      if (!cfg.token) return resolve(false);
+      autoTried = Date.now();
+      var x = new XMLHttpRequest();
+      x.open('POST', API + '/api/print/k/autopair', true);
+      x.timeout = 15000;
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.setRequestHeader('x-print-token', cfg.token);
+      x.onload = function () {
+        var j = {};
+        try { j = JSON.parse(x.responseText) || {}; } catch (e) {}
+        if (x.status === 200 && j.key) { ls('printKey', j.key); ls('printKeyName', j.name || ''); refreshReady(); renderBar(); return resolve(true); }
+        if (j.blocked) ls('printAutoBlocked', '1');
+        resolve(false);
+      };
+      x.onerror = x.ontimeout = function () { resolve(false); };
+      x.send(JSON.stringify({ name: cfg.deviceName || defaultName() }));
+    });
   }
   function useInternet() {
     if (!inApk()) return true;
@@ -206,8 +234,9 @@
     var direct = directAvailable();
     if (btn) btn.textContent = useInternet() ? 'Print at godam' : 'Print';
     if (direct || !txt) return;
+    if (!key() && inApk()) return;
     if (!key()) {
-      txt.innerHTML = (inApk() ? 'Printer not found' : 'Godam printer') + ' · <b class="rp-connect">Connect ›</b>';
+      txt.innerHTML = 'Godam printer · <b class="rp-connect">Connect ›</b>';
       if (dot) { dot.classList.remove('connected'); dot.classList.add('neutral'); }
       return;
     }
@@ -397,6 +426,10 @@
     var st = window.PrintApp && window.PrintApp.state();
     if (!st || st.contentType === 'label' || !st.pageImages.length) { toast('Open a file first (PDF or photo).', true); return; }
     if (!st.ready) { toast('Still preparing pages — try again in a moment.'); return; }
+    if (!key() && inApk()) {
+      var okp = await autoPair();
+      if (!okp) { toast(ls('printAutoBlocked') ? 'This phone was removed by the owner from printing from anywhere.' : 'Could not connect this phone. Check the internet and try again.', true); return; }
+    }
     if (!key()) { pendingPrint = true; openSheet(); return; }
     if (sending) return;
     sending = true;
@@ -411,7 +444,11 @@
       var r = await api('POST', '/api/print/k/send', { pdfB64: pdf.b64, name: name, pages: pdf.pages, duplex: !!st.duplex, copies: 1 }, function (f) {
         show('⏳', 'Sending… ' + Math.round(f * 100) + '%', '', null, null, null, null, 'blue');
       });
-      if (r.status === 401) { ls('printKey', null); renderBar(); pendingPrint = true; hide(); openSheet(); sheetMsg.textContent = 'This device is not connected any more. Connect it again.'; sheetMsg.className = 'rp-msg rp-warn'; return; }
+      if (r.status === 401) {
+        ls('printKey', null); renderBar(); hide();
+        if (inApk()) { toast('This phone is not connected any more. Tap Print again.', true); return; }
+        pendingPrint = true; openSheet(); sheetMsg.textContent = 'This device is not connected any more. Connect it again.'; sheetMsg.className = 'rp-msg rp-warn'; return;
+      }
       if (r.status !== 200 || !r.body.id) {
         report('send_fail', (r.body.error || ('Error ' + r.status)));
         show('⚠', 'Not sent', r.body.error || ('Error ' + r.status), 'Try again', printClicked, null, null, 'amber');
@@ -597,7 +634,7 @@
     var barEl = document.querySelector('.printer-bar');
     if (barEl) barEl.addEventListener('click', function (e) {
       if (e.target && e.target.id === 'buildChip') return;
-      if (!directAvailable() && !key()) { e.stopPropagation(); openSheet(); }
+      if (!inApk() && !key()) { e.stopPropagation(); openSheet(); }
     }, true);
     var origResult = window.onPrintResult;
     window.onPrintResult = function (ok, msg) {
@@ -617,7 +654,12 @@
     window.addEventListener('storage', function (e) { if (e.key === 'printKey') { refreshReady(); renderBar(); } });
     renderBar();
     refreshReady();
-    setInterval(function () { renderBar(); if (Date.now() - readyAt > 20000) refreshReady(); }, 5000);
+    if (inApk() && !key()) setTimeout(function () { autoPair(); }, 1500);
+    setInterval(function () {
+      renderBar();
+      if (Date.now() - readyAt > 20000) refreshReady();
+      if (inApk() && !key() && Date.now() - autoTried > 600000) autoPair();
+    }, 5000);
     var lastVer = 0;
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) return;
