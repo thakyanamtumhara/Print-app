@@ -484,24 +484,38 @@
     if (!mine) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j || !j.v || j.v === mine) return;
+      var st = window.PrintApp && window.PrintApp.state();
+      var idle = st && st.contentType === 'label' && !sending && !(current && !FINAL[current.status]) && !(sheet && sheet.classList.contains('show'));
+      var tried = null;
+      try { tried = JSON.parse(sessionStorage.getItem('rpAutoUpd') || 'null'); } catch (e) {}
+      var fresh = tried && tried.v === j.v && Date.now() - tried.at < 15 * 60 * 1000;
+      if (idle && !fresh) {
+        try { sessionStorage.setItem('rpAutoUpd', JSON.stringify({ v: j.v, at: Date.now() })); } catch (e) {}
+        applyUpdate();
+        return;
+      }
       var b = document.getElementById('rpUpdate');
       if (b) return;
       b = document.createElement('div');
       b.id = 'rpUpdate';
       b.className = 'rp-update';
       b.textContent = 'New version ready' + (j.note ? ' · ' + j.note : '') + ' · tap to update';
-      b.onclick = function () {
-        b.textContent = 'Updating…';
-        var done = function () { location.reload(); };
-        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
-          var ch = new MessageChannel();
-          ch.port1.onmessage = done;
-          navigator.serviceWorker.controller.postMessage({ type: 'refresh' }, [ch.port2]);
-          setTimeout(done, 6000);
-        } else done();
-      };
+      b.onclick = function () { b.textContent = 'Updating…'; applyUpdate(); };
       document.body.appendChild(b);
     }).catch(function () {});
+  }
+
+  var updating = false;
+  function applyUpdate() {
+    if (updating) return;
+    updating = true;
+    var done = function () { location.reload(); };
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      var ch = new MessageChannel();
+      ch.port1.onmessage = done;
+      navigator.serviceWorker.controller.postMessage({ type: 'refresh' }, [ch.port2]);
+      setTimeout(done, 6000);
+    } else done();
   }
 
   function wireDrop() {
@@ -549,7 +563,13 @@
     renderBar();
     refreshReady();
     setInterval(function () { renderBar(); if (Date.now() - readyAt > 20000) refreshReady(); }, 5000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) { refreshReady(); if (current && !FINAL[current.status]) poll(); } });
+    var lastVer = 0;
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      refreshReady();
+      if (current && !FINAL[current.status]) poll();
+      if (Date.now() - lastVer > 60000) { lastVer = Date.now(); checkVersion(); }
+    });
     var open = jobs.filter(function (j) { return !FINAL[j.status] && Date.now() - j.at < 13 * 3600 * 1000; }).pop();
     if (open && key()) follow(open, open.status || 'queued');
     wireDrop();
