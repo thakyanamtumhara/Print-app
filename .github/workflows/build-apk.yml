@@ -3,6 +3,8 @@ name: Build & Release APK
 on:
   push:
     branches: [main, master, claude/*]
+    # web-only changes reach phones through GitHub Pages; only native changes need a new APK
+    paths: ['android/**', '.github/workflows/build-apk.yml']
   workflow_dispatch:
 
 permissions:
