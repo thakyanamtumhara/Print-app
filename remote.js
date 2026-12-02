@@ -553,6 +553,12 @@
     var open = jobs.filter(function (j) { return !FINAL[j.status] && Date.now() - j.at < 13 * 3600 * 1000; }).pop();
     if (open && key()) follow(open, open.status || 'queued');
     wireDrop();
+    var lc = document.getElementById('labelContainer');
+    var st0 = window.PrintApp && window.PrintApp.state();
+    if (!inApk() && lc && st0 && st0.contentType === 'label') {
+      lc.innerHTML = '<div class="rp-drop"><div class="rp-drop-i">📄</div><div class="rp-drop-t">Drop a PDF or photo here</div><div class="rp-drop-s">or click to choose a file · a copied screenshot can be pasted too</div></div>';
+      lc.querySelector('.rp-drop').onclick = function () { var b = document.getElementById('openFileBtn'); if (b) b.click(); };
+    }
     setTimeout(checkVersion, 2500);
   }
 
