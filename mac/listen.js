@@ -8,6 +8,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { send } = require('./send.js');
+const { execFile } = require('child_process');
+function notify(text) {
+  execFile('/usr/bin/osascript', ['-e', `display notification ${JSON.stringify(text)} with title "Godam printer"`], () => {});
+}
 
 const PORT = Number(process.env.GODAM_PRINT_PORT || 9101);
 const DIR = path.join(os.homedir(), '.print-godam');
@@ -32,7 +36,11 @@ function splitCopies(buf) {
 
 async function handle(buf) {
   const s = splitCopies(buf);
-  if (!s) { log('not a PDF (' + buf.length + ' bytes, starts ' + JSON.stringify(buf.slice(0, 12).toString('latin1')) + ')'); return; }
+  if (!s) {
+    log('not a PDF (' + buf.length + ' bytes, starts ' + JSON.stringify(buf.slice(0, 12).toString('latin1')) + ')');
+    notify('Not sent: this app gave a file the godam printer cannot take. Save it as PDF and print the PDF.');
+    return;
+  }
   const stamp = new Date();
   const file = path.join(DIR, 'cups-' + stamp.getTime() + '.pdf');
   fs.writeFileSync(file, s.pdf, { mode: 0o600 });
@@ -54,6 +62,7 @@ net.createServer((sock) => {
     chunks.push(d);
   });
   sock.on('end', () => { if (!over) handle(Buffer.concat(chunks)); });
+  sock.on('close', () => { if (over) { log('too big (' + size + ' bytes)'); notify('Not sent: too big. Print fewer pages.'); } });
   sock.on('error', () => {});
 }).on('error', (e) => { log('listen error ' + e.message); process.exit(1); })
   .listen(PORT, '127.0.0.1', () => log('listening on 127.0.0.1:' + PORT));
