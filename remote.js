@@ -45,6 +45,31 @@
     });
   }
 
+  var seenRep = {};
+  function report(t, msg, extra) {
+    try {
+      var k = t + '|' + (msg || '');
+      if (seenRep[k] && Date.now() - seenRep[k] < 600000) return;
+      seenRep[k] = Date.now();
+      var cfg = {};
+      try { if (window.AndroidBridge && window.AndroidBridge.getQueueConfig) cfg = JSON.parse(window.AndroidBridge.getQueueConfig() || '{}'); } catch (e) {}
+      var ver = '';
+      try { if (window.AndroidBridge) ver = (String(window.AndroidBridge.getAppVersion()).match(/build\s*(\d+)/i) || [])[1] || ''; } catch (e) {}
+      var ua = navigator.userAgent || '';
+      var body = {
+        t: t, msg: String(msg || '').slice(0, 300), v: window.PRINT_WEB_VERSION || '', b: ver,
+        m: ((ua.match(/;\s?([^;)]+)\s+Build\//) || [])[1] || (/Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /iPhone/.test(ua) ? 'iPhone' : 'browser')).slice(0, 40),
+        n: (cfg.deviceName || ls('printKeyName') || ls('printDeviceName') || '').slice(0, 40),
+        paired: !!key(), relay: !!cfg.running
+      };
+      if (extra) for (var x in extra) body[x] = extra[x];
+      var xr = new XMLHttpRequest();
+      xr.open('POST', API + '/api/print/k/report', true);
+      xr.setRequestHeader('Content-Type', 'application/json');
+      xr.send(JSON.stringify(body));
+    } catch (e) {}
+  }
+
   var card, cardIcon, cardText, cardSub, cardBtn, cardBtn2, sheet, codeInput, nameInput, sheetMsg, sheetGo;
 
   function buildUi() {
@@ -388,6 +413,7 @@
       });
       if (r.status === 401) { ls('printKey', null); renderBar(); pendingPrint = true; hide(); openSheet(); sheetMsg.textContent = 'This device is not connected any more. Connect it again.'; sheetMsg.className = 'rp-msg rp-warn'; return; }
       if (r.status !== 200 || !r.body.id) {
+        report('send_fail', (r.body.error || ('Error ' + r.status)));
         show('⚠', 'Not sent', r.body.error || ('Error ' + r.status), 'Try again', printClicked, null, null, 'amber');
         return;
       }
@@ -396,6 +422,7 @@
       jobs.push(job); saveJobs();
       follow(job, r.body.already ? 'already' : 'queued');
     } catch (e) {
+      report('send_fail', e && e.message ? e.message : String(e));
       show('⚠', 'Not sent', e && e.message ? e.message : String(e), 'Try again', printClicked, null, null, 'amber');
     } finally {
       sending = false;
@@ -447,6 +474,7 @@
     } else if (j.status === 'cancelled') {
       show('✕', 'Cancelled · not printed', nm, 'OK', function () { current = null; hide(); }, null, null, '');
     } else if (j.status === 'error') {
+      report('job_fail', j.message || '', { ms: null });
       show('⚠', 'Not printed', plainReason(j.message), 'Send again', function () { current = null; printClicked(); }, '✕', function () { current = null; hide(); }, 'amber');
     } else {
       show('?', 'Could not check this print', nm, 'OK', function () { current = null; hide(); }, null, null, 'amber');
@@ -574,6 +602,7 @@
     var origResult = window.onPrintResult;
     window.onPrintResult = function (ok, msg) {
       if (origResult) origResult(ok, msg);
+      if (!ok) report('direct_fail', msg || '');
       if (!ok && key()) offerAfterDirectFail(msg);
     };
     var fromHash = function () {
@@ -599,6 +628,16 @@
     var open = jobs.filter(function (j) { return !FINAL[j.status] && Date.now() - j.at < 13 * 3600 * 1000; }).pop();
     if (open && key()) follow(open, open.status || 'queued');
     wireDrop();
+    window.addEventListener('error', function (e) { report('jserr', (e.message || 'error') + ' @' + String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0)); });
+    window.addEventListener('unhandledrejection', function (e) { report('jserr', 'promise: ' + String(e.reason && e.reason.message || e.reason || '').slice(0, 200)); });
+    setTimeout(function () {
+      var today = new Date().toISOString().slice(0, 10);
+      if (ls('rpHello') !== today) { ls('rpHello', today); report('hello', ''); }
+      try {
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.domContentLoadedEventEnd > 3000) report('slow_open', '', { ms: nav.domContentLoadedEventEnd });
+      } catch (e) {}
+    }, 4000);
     var from = null;
     try { from = sessionStorage.getItem('rpUpdatedFrom'); sessionStorage.removeItem('rpUpdatedFrom'); } catch (e) {}
     if (from !== null) setTimeout(function () { toast(from && from !== window.PRINT_WEB_VERSION ? '✓ Updated to v' + window.PRINT_WEB_VERSION : '✓ Up to date · v' + window.PRINT_WEB_VERSION); }, 600);
@@ -615,6 +654,7 @@
     directAvailable: directAvailable,
     useInternet: useInternet,
     updateNow: updateNow,
+    report: report,
     printClicked: printClicked,
     renderBar: renderBar,
     openSheet: openSheet,

@@ -2,7 +2,8 @@
 // Send a PDF to the godam printer over the internet (Print from anywhere).
 //   node send.js --pair <6-digit code> [name]   connect this Mac once (code from track.sale91.com/print/pair)
 //   node send.js <file.pdf> [title]             send one PDF; macOS notifications say what happened
-// Used by "~/Library/PDF Services/Send to Godam Printer" (Cmd+P → PDF ▾ in any Mac app).
+// Used by "~/Library/PDF Services/Send to Godam Printer" (Cmd+P → PDF ▾) and by listen.js (the
+// "Godam Printer (internet)" printer in every print dialog, Chrome's Destination list included).
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -37,7 +38,7 @@ async function pair(code, name) {
   console.log('Connected as', r.body.name);
 }
 
-async function send(file, title) {
+async function send(file, title, copies) {
   let key = '';
   try { key = fs.readFileSync(KEY_FILE, 'utf8').trim(); } catch (e) {}
   if (!key) { notify('Godam printer', 'This Mac is not connected. Open track.sale91.com/print/pair for a code.'); return; }
@@ -47,7 +48,7 @@ async function send(file, title) {
   if (b64.length > 9.3 * 1024 * 1024) { notify('Godam printer', 'Too big to send. Print fewer pages.'); return; }
   const name = String(title || path.basename(file)).replace(/[\u0000-\u001f]/g, ' ').slice(0, 60);
   let r;
-  try { r = await call('POST', '/api/print/k/send', { pdfB64: b64, name, copies: 1 }, key); }
+  try { r = await call('POST', '/api/print/k/send', { pdfB64: b64, name, copies: Math.min(30, Math.max(1, copies | 0 || 1)) }, key); }
   catch (e) { notify('Godam printer', 'Not sent: no internet.'); log('send error ' + e.message); return; }
   log('send ' + name + ' -> ' + r.status + ' ' + JSON.stringify(r.body));
   if (r.status !== 200 || !r.body.id) { notify('Godam printer · not sent', r.body.error || ('Error ' + r.status)); return; }
@@ -70,7 +71,8 @@ async function send(file, title) {
   notify('Godam printer', 'Still waiting at the godam: ' + name + '. It prints when a device there is on.');
 }
 
-(async () => {
+module.exports = { send };
+if (require.main === module) (async () => {
   const a = process.argv.slice(2);
   if (a[0] === '--pair') return pair(a[1], a[2]);
   if (!a[0]) { console.error('usage: send.js <file.pdf> [title] | --pair <code> [name]'); process.exit(1); }

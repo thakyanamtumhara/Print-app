@@ -1062,6 +1062,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (typeof pdfjsLib === 'undefined') {
+      try { if (window.PrintRemote) window.PrintRemote.report('pdf_fail', 'pdf.js did not load'); } catch (e) {}
       pdfRenderComplete = true;
       labelContainer.innerHTML =
         '<div style="padding:32px 16px;text-align:center;color:#c00">' +
@@ -1121,6 +1122,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       renderPage(1);
     }).catch(function(err) {
+      try { if (window.PrintRemote) window.PrintRemote.report('pdf_fail', String(err && err.message || err)); } catch (e) {}
       pdfRenderComplete = true; // unblock print button even on failure
       labelContainer.innerHTML =
         '<div style="padding:32px 16px;text-align:center;color:#c00">' +
