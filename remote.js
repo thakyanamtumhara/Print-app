@@ -676,15 +676,21 @@
       if (e.target && e.target.id === 'buildChip') return;
       if (!inApk() && !key()) { e.stopPropagation(); openSheet(); }
     }, true);
+    var progSeen = 0;
+    var origProg = window.onPrintProgress;
+    window.onPrintProgress = function (m) { progSeen = Date.now(); if (origProg) origProg(m); };
+    var pb = document.getElementById('printBtn');
+    if (pb) pb.addEventListener('click', function () { progSeen = 0; }, true);
     var origResult = window.onPrintResult;
     window.onPrintResult = function (ok, msg) {
       if (origResult) origResult(ok, msg);
       if (ok) return;
-      report('direct_fail', (msg || '') + trail());
-      if (beforeSend(msg) && inApk() && !ls('printAutoBlocked')) {
+      var early = !progSeen;
+      report('direct_fail', (msg || '') + trail() + (early ? '' : ' [after progress]'));
+      if (early && beforeSend(msg) && inApk() && !ls('printAutoBlocked')) {
         directBadUntil = Date.now() + 120000;
         renderBar();
-        show('⏳', 'Printer did not answer here · sending through internet…', '', null, null, null, null, 'blue');
+        toast('Printer did not answer here · sending through internet');
         printClicked();
         return;
       }
