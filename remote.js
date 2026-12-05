@@ -15,17 +15,30 @@
   function inApk() { try { return !!(window.AndroidBridge && window.AndroidBridge.isAndroid()); } catch (e) { return false; } }
   var directBadUntil = 0;
   function nsdFound() { try { return !!window.AndroidBridge.isPrinterConnected(); } catch (e) { return false; } }
+  function agentOf(n) {
+    var s = String(n || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    var a = s ? 'phone-' + s : 'phone';
+    if (a.length > 24) a = a.slice(0, 24).replace(/-+$/, '');
+    return a;
+  }
+  function keyNameOk() {
+    try {
+      var kn = ls('printKeyName');
+      if (!kn) return true;
+      return agentOf(kn) === agentOf(qcfg().deviceName);
+    } catch (e) { return true; }
+  }
   function directAvailable() {
     if (!inApk()) return false;
     if (key() && Date.now() < directBadUntil) return false;
     var fresh = ready && Date.now() - readyAt < 45000;
-    if (fresh && key() && qcfg().running) return !!ready.here;
+    if (fresh && key() && qcfg().running && keyNameOk()) return !!ready.here;
     if (nsdFound()) return true;
     return !!(fresh && ready.here);
   }
   function trail() {
     var fresh = ready && Date.now() - readyAt < 45000;
-    return ' [here=' + (fresh ? (ready.here ? 1 : 0) : '?') + ' nsd=' + (nsdFound() ? 1 : 0) + ' relay=' + (qcfg().running ? 1 : 0) + ' key=' + (key() ? 1 : 0) + ']';
+    return ' [here=' + (fresh ? (ready.here ? 1 : 0) : '?') + ' nsd=' + (nsdFound() ? 1 : 0) + ' relay=' + (qcfg().running ? 1 : 0) + ' key=' + (key() ? 1 : 0) + (keyNameOk() ? '' : ' name=0') + ']';
   }
   function beforeSend(m) {
     return /printer not responding|failed to connect|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|No route to host|Network is unreachable|connect timed out|Unable to resolve host/i.test(m || '');
