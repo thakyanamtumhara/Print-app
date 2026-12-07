@@ -36,7 +36,7 @@ public class TsplTest {
         return new Tspl.Gray(w, h, d);
     }
 
-    private static Tspl.Cfg cfg(JSONObject o) {
+    private static Tspl.Cfg cfg(JSONObject o) throws Exception {
         Tspl.Cfg c = new Tspl.Cfg();
         if (o.has("threshold")) c.threshold = o.getInt("threshold");
         if (o.has("blackBit")) c.blackBit = o.getInt("blackBit");
