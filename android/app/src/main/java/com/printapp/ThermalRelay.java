@@ -1,0 +1,451 @@
+package com.printapp;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Timer;
+import java.util.TimerTask;
+
+/**
+ * 4x6 sticker printer relay on a godam phone, so stickers no longer need the
+ * Mac on the godam Wi-Fi (Ketu, 7-Dec-2026: "I do not want the Mac to be
+ * required for the thermal printer"). A port of the Mac relay
+ * (thermal-printer/thermal_relay.js): same queue (/api/print/next?dev=thermal),
+ * same TSPL bytes (Tspl), same ack rules (never requeue once a byte reached the
+ * printer; a per-phone ledger stops a re-claim printing twice).
+ *
+ * Off unless thermal.json (GitHub Pages, read every 5 min) says on AND lists
+ * this phone's relay name: staff phones go home to other 192.168.1.x networks.
+ * Talks ONLY to the configured sticker address, never to the Brother's, and
+ * polls the queue ONLY while the sticker printer answers its own status
+ * question: a silent relay lets the dashboard send labels straight to the
+ * Brother instead of waiting 3 min for a sticker that cannot print.
+ */
+final class ThermalRelay implements Runnable {
+    static final String CFG_URL = "https://thakyanamtumhara.github.io/Print-app/thermal.json";
+    private static final String TAG = "thermal";
+    private static final String LEDGER = "thermal_ledger";
+    private static final long CFG_EVERY_MS = 5 * 60 * 1000;
+    private static final long CLAIM_MAX_AGE_MS = 5 * 60 * 1000;
+    private static final int IDLE_MS = 4000, DOWN_MS = 15000, OFF_MS = 60000;
+
+    static volatile String state = "";
+
+    private final Context ctx;
+    private volatile boolean running = true;
+    private JSONObject cfg;
+    private long cfgAt = 0;
+    private String ip;
+    private int port;
+
+    ThermalRelay(Context ctx) { this.ctx = ctx.getApplicationContext(); }
+
+    void stop() { running = false; }
+
+    /** Short line for the queue notification, empty while this phone is not a sticker relay. */
+    static String suffix() {
+        String s = state;
+        return s == null || s.isEmpty() ? "" : " · 🏷 " + s;
+    }
+
+    static String agentName(SharedPreferences p) {
+        String raw = p.getString("deviceName", "");
+        String s = raw.toLowerCase().replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+        String agent = s.isEmpty() ? "phone" : ("phone-" + s);
+        if (agent.length() > 24) agent = agent.substring(0, 24).replaceAll("-+$", "");
+        return agent;
+    }
+
+    private SharedPreferences prefs() {
+        return ctx.getSharedPreferences(PrintQueueService.PREFS, Context.MODE_PRIVATE);
+    }
+
+    @Override public void run() {
+        while (running) {
+            long sleep;
+            try { sleep = cycle(); }
+            catch (InterruptedException e) { return; }
+            catch (Throwable t) { state = "error: " + msg(t); Log.w(TAG, "cycle", t); sleep = DOWN_MS; }
+            try { Thread.sleep(sleep); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    private long cycle() throws Exception {
+        SharedPreferences p = prefs();
+        JSONObject c = config(p);
+        String base = trimSlash(p.getString("wodUrl", ""));
+        String token = p.getString("token", "");
+        String agent = agentName(p);
+        String why = notEligible(c, p, agent, base, token);
+        if (why != null) { state = ""; Log.d(TAG, "idle: " + why); return OFF_MS; }
+        ip = c.optString("ip", "").trim();
+        port = c.optInt("port", 9100);
+        Talk probe = talk(null, 3000);
+        // The printer's Wi-Fi sometimes misses one status check: ask once more before calling it gone.
+        if (!(probe.ok && probe.st != null)) { Thread.sleep(1500); probe = talk(null, 4000); }
+        if (!(probe.ok && probe.st != null)) {
+            // Silent on purpose: no queue poll, so the dashboard sees no sticker relay
+            // and prints on the Brother at once.
+            state = "sticker printer not answering";
+            return DOWN_MS;
+        }
+        HttpRes r = http("GET", base + "/api/print/next?agent=" + URLEncoder.encode(agent, "UTF-8")
+                + "&dev=thermal&pstate=ok", token, null, 12000);
+        if (r.code == 401 || r.code == 403) { state = "bad token"; return DOWN_MS; }
+        if (r.code == 200 && r.body.length > 0) {
+            JSONObject j = new JSONObject(new String(r.body, StandardCharsets.UTF_8));
+            if (j.optString("id", "").length() > 0) {
+                handle(j, c, base, token);
+                return 300;
+            }
+        }
+        state = "ready";
+        return IDLE_MS;
+    }
+
+    /** null when this phone should act as the sticker relay, else the reason it does not. */
+    private static String notEligible(JSONObject c, SharedPreferences p, String agent, String base, String token) {
+        if (c == null) return "no sticker config";
+        if (!c.optBoolean("on", false)) return "sticker relay off";
+        JSONArray a = c.optJSONArray("agents");
+        boolean listed = false;
+        if (a != null) for (int i = 0; i < a.length(); i++) if (agent.equals(a.optString(i))) listed = true;
+        if (!listed) return "not this phone (" + agent + ")";
+        String ip = c.optString("ip", "").trim();
+        if (!ip.matches("^(192\\.168|10\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01]))\\.\\d{1,3}\\.\\d{1,3}$")) return "bad sticker ip";
+        if (ip.equals(p.getString("printerIp", "").trim())) return "sticker ip is the Brother's: refused";
+        if (base.isEmpty() || token.isEmpty()) return "print queue not set up";
+        return null;
+    }
+
+    private JSONObject config(SharedPreferences p) {
+        long now = System.currentTimeMillis();
+        if (cfg == null) {
+            try { String s = p.getString("thermalCfg", ""); if (!s.isEmpty()) cfg = new JSONObject(s); } catch (Exception ignored) {}
+        }
+        if (now - cfgAt < CFG_EVERY_MS) return cfg;
+        String url = CFG_URL;
+        if (BuildConfig.DEBUG) url = p.getString("thermalCfgUrl", CFG_URL);
+        try {
+            HttpRes r = http("GET", url + "?t=" + (now / 60000), null, null, 15000);
+            if (r.code == 200) {
+                cfg = new JSONObject(new String(r.body, StandardCharsets.UTF_8));
+                p.edit().putString("thermalCfg", cfg.toString()).apply();
+                cfgAt = now;
+            } else {
+                cfgAt = now - CFG_EVERY_MS + 60000;
+            }
+        } catch (Exception e) {
+            cfgAt = now - CFG_EVERY_MS + 60000; // keep the last good one, try again in a minute
+        }
+        return cfg;
+    }
+
+    private static Tspl.Cfg tcfg(JSONObject c) {
+        Tspl.Cfg t = new Tspl.Cfg();
+        t.widthMm = c.optDouble("widthMm", 100);
+        t.heightMm = c.optDouble("heightMm", 150);
+        t.dpi = c.optInt("dpi", 300);
+        t.threshold = c.optInt("threshold", 160);
+        t.blackBit = c.optInt("blackBit", 0);
+        if (c.has("density")) t.density = c.optInt("density");
+        if (c.has("speed")) t.speed = c.optInt("speed");
+        return t;
+    }
+
+    private void handle(JSONObject j, JSONObject c, String base, String token) throws InterruptedException {
+        String id = j.optString("id", "");
+        long claimedAt = j.optLong("claimedAt", 0);
+        String odid = j.optString("odid", "");
+        if (ledgerHas(id)) { ack(base, token, id, claimedAt, true, "already printed (ledger)", false, false); return; }
+        if (System.currentTimeMillis() - claimedAt > CLAIM_MAX_AGE_MS) { ack(base, token, id, claimedAt, false, "claim too old", true, true); return; }
+        state = "printing #" + odid;
+        byte[] pdf;
+        try { pdf = getDoc(j, base, token); }
+        catch (Exception e) { ack(base, token, id, claimedAt, false, "download failed: " + msg(e), true, false); return; }
+        if (!(pdf.length > 4 && pdf[0] == '%' && pdf[1] == 'P' && pdf[2] == 'D' && pdf[3] == 'F')) {
+            ack(base, token, id, claimedAt, false, "not a PDF (thermal takes PDF only)", false, false);
+            return;
+        }
+        Tspl.Cfg tc = tcfg(c);
+        int[] d = Tspl.dims(tc);
+        byte[] job;
+        try {
+            List<Tspl.Gray> pages = render(pdf, d[0], d[1], tc.dpi);
+            if (pages.isEmpty()) throw new IOException("no pages");
+            if (pages.size() > 40) throw new IOException(pages.size() + " pages: too many for stickers");
+            List<Tspl.Bitmap1> bms = new ArrayList<>();
+            for (Tspl.Gray g : pages) bms.add(Tspl.toBitmap(g, d[0], d[1], tc));
+            job = Tspl.job(bms, tc, Math.max(1, j.optInt("copies", 1)));
+            Log.i(TAG, "render " + id + " odid=" + odid + " pages=" + pages.size() + " bytes=" + job.length);
+        } catch (Throwable e) {
+            ack(base, token, id, claimedAt, false, "render failed: " + msg(e), false, false);
+            return;
+        }
+        Talk pre = talk(null, 5000);
+        if (!pre.ok || pre.st == null) {
+            ack(base, token, id, claimedAt, false, "printer not answering: " + (pre.why != null ? pre.why : "no status reply"), true, true);
+            return;
+        }
+        if (!pre.st.errors.isEmpty()) {
+            report(base, token, pre.st.errors);
+            ack(base, token, id, claimedAt, false, "printer: " + join(pre.st.errors), true, true);
+            return;
+        }
+        Talk out = talk(job, 20000 + (int) Math.ceil(job.length / 100000.0) * 5000);
+        if (!out.connected) {
+            // Never connected, so not one byte reached the printer: safe to try again.
+            ack(base, token, id, claimedAt, false, "send failed: " + out.why, true, false);
+            return;
+        }
+        if (!out.sent) {
+            // Connected, then broke during the send: some stickers may have printed.
+            // Never requeue (it would print them twice); a person checks and reprints.
+            ledgerAdd(id);
+            List<String> w = new ArrayList<>();
+            w.add("connection broke during a print");
+            report(base, token, w);
+            ack(base, token, id, claimedAt, false, "connection broke while sending: check the stickers, reprint what is missing", false, false);
+            return;
+        }
+        // Every byte went out: never requeue from here.
+        ledgerAdd(id);
+        if (!out.ok) {
+            ack(base, token, id, claimedAt, false, "sent, but the printer connection broke: check the stickers, reprint from PrnQ if missing", false, false);
+            return;
+        }
+        Tspl.Status st = out.st;
+        for (int i = 0; i < 90 && st != null && st.busy; i++) {
+            Thread.sleep(1000);
+            Talk q = talk(null, 3000);
+            st = q.ok ? q.st : null;
+        }
+        List<String> words = st != null ? st.errors : new ArrayList<String>();
+        report(base, token, words);
+        Log.i(TAG, "PRINTED " + id + " odid=" + odid + " status=" + (st != null ? st.raw : "no answer"));
+        state = "printed #" + odid;
+        ack(base, token, id, claimedAt, true, words.isEmpty() ? "printed on thermal" : "sent; printer says " + join(words), false, false);
+    }
+
+    private byte[] getDoc(JSONObject j, String base, String token) throws IOException {
+        String b64 = j.optString("dataB64", "");
+        if (!b64.isEmpty() && !"null".equals(b64)) return Base64.decode(b64, Base64.DEFAULT);
+        HttpRes r = http("GET", base + "/api/print/fetch/" + URLEncoder.encode(j.optString("id", ""), "UTF-8"), token, null, 45000);
+        if (r.code != 200) throw new IOException("fetch " + r.code);
+        return r.body;
+    }
+
+    /** Each PDF page as an 8-bit grey picture that fits the label (turned when landscape), like pdftoppm on the Mac. */
+    private List<Tspl.Gray> render(byte[] pdf, int wDots, int hDots, int dpi) throws IOException {
+        List<Tspl.Gray> out = new ArrayList<>();
+        File f = File.createTempFile("sticker", ".pdf", ctx.getCacheDir());
+        ParcelFileDescriptor pfd = null;
+        PdfRenderer r = null;
+        try {
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(pdf);
+            fo.close();
+            pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+            r = new PdfRenderer(pfd);
+            int n = r.getPageCount();
+            if (n > 40) throw new IOException(n + " pages: too many for stickers");
+            for (int i = 0; i < n; i++) {
+                PdfRenderer.Page pg = r.openPage(i);
+                try {
+                    double pw = pg.getWidth(), ph = pg.getHeight();
+                    int rd = Tspl.renderDpi(pw, ph, wDots, hDots, dpi);
+                    int gw = Math.max(1, (int) Math.ceil(pw * rd / 72.0)), gh = Math.max(1, (int) Math.ceil(ph * rd / 72.0));
+                    Bitmap bmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    Matrix m = new Matrix();
+                    m.setScale(rd / 72f, rd / 72f);
+                    pg.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                    byte[] g = new byte[gw * gh];
+                    int[] row = new int[gw];
+                    for (int y = 0; y < gh; y++) {
+                        bmp.getPixels(row, 0, gw, 0, y, gw, 1);
+                        for (int x = 0; x < gw; x++) {
+                            int px = row[x], a = px >>> 24;
+                            int rr = (((px >> 16) & 0xff) * a + 255 * (255 - a)) / 255;
+                            int gg = (((px >> 8) & 0xff) * a + 255 * (255 - a)) / 255;
+                            int bb = ((px & 0xff) * a + 255 * (255 - a)) / 255;
+                            g[y * gw + x] = (byte) ((rr * 299 + gg * 587 + bb * 114) / 1000);
+                        }
+                    }
+                    bmp.recycle();
+                    Tspl.Gray gray = new Tspl.Gray(gw, gh, g);
+                    out.add(Tspl.turn(pw, ph) ? Tspl.rotate90(gray) : gray);
+                } finally { pg.close(); }
+            }
+            return out;
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
+            if (pfd != null) try { pfd.close(); } catch (Exception ignored) {}
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    static final class Talk { boolean ok, connected, sent; Tspl.Status st; String why; }
+
+    private static final Timer DOG = new Timer("thermal-dog", true);
+
+    /**
+     * One TCP conversation with the sticker printer: optional payload, then
+     * "<ESC>!S" + CRLF. ok = connected (st = parsed answer or null); a watchdog
+     * closes the socket at the deadline so a stalled write can never hang.
+     */
+    private Talk talk(byte[] payload, int waitMs) {
+        final Talk t = new Talk();
+        t.sent = payload == null || payload.length == 0;
+        final Socket s = new Socket();
+        TimerTask dog = new TimerTask() { @Override public void run() { try { s.close(); } catch (IOException ignored) {} } };
+        DOG.schedule(dog, waitMs + 500);
+        try {
+            s.connect(new InetSocketAddress(ip, port), Math.min(waitMs, 5000));
+            t.connected = true;
+            s.setSoTimeout(waitMs);
+            OutputStream o = s.getOutputStream();
+            if (payload != null && payload.length > 0) { o.write(payload); o.flush(); t.sent = true; }
+            o.write(Tspl.STATUS_ASK);
+            o.flush();
+            InputStream in = s.getInputStream();
+            byte[] buf = new byte[256];
+            int len = 0;
+            while (len < buf.length) {
+                int n = in.read(buf, len, buf.length - len);
+                if (n < 0) break;
+                len += n;
+                Tspl.Status st = Tspl.parseStatus(buf, len);
+                if (st != null) { t.ok = true; t.st = st; return t; }
+            }
+            t.ok = true;
+            t.st = Tspl.parseStatus(buf, len);
+            return t;
+        } catch (SocketTimeoutException e) {
+            if (t.connected) { t.ok = true; return t; }
+            t.why = "timeout";
+            t.sent = false;
+            return t;
+        } catch (IOException e) {
+            t.ok = false;
+            t.why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            return t;
+        } finally {
+            dog.cancel();
+            try { s.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private void ack(String base, String token, String id, long claimedAt, boolean ok, String message, boolean requeue, boolean noAttempt) throws InterruptedException {
+        JSONObject b = new JSONObject();
+        try {
+            b.put("id", id);
+            b.put("ok", ok);
+            b.put("message", message.length() > 300 ? message.substring(0, 300) : message);
+            b.put("claimedAt", claimedAt);
+            if (requeue) { b.put("requeue", true); if (noAttempt) b.put("noAttempt", true); }
+        } catch (Exception ignored) {}
+        for (int i = 0; i < 4; i++) {
+            try {
+                HttpRes r = http("POST", base + "/api/print/ack", token, b.toString().getBytes(StandardCharsets.UTF_8), 12000);
+                if (r.code == 200) return;
+            } catch (Exception ignored) {}
+            Thread.sleep(2000L * (i + 1));
+        }
+    }
+
+    private void report(String base, String token, List<String> reasons) {
+        try {
+            JSONObject b = new JSONObject();
+            b.put("dev", "thermal");
+            b.put("state", reasons.isEmpty() ? 3 : 5);
+            JSONArray a = new JSONArray();
+            for (String x : reasons) a.put(x);
+            b.put("reasons", a);
+            http("POST", base + "/api/print/agent-report", token, b.toString().getBytes(StandardCharsets.UTF_8), 12000);
+        } catch (Exception ignored) {}
+    }
+
+    private SharedPreferences ledger() { return ctx.getSharedPreferences(LEDGER, Context.MODE_PRIVATE); }
+
+    private boolean ledgerHas(String id) { return ledger().contains(id); }
+
+    private void ledgerAdd(String id) {
+        SharedPreferences l = ledger();
+        SharedPreferences.Editor e = l.edit();
+        long cut = System.currentTimeMillis() - 48L * 3600 * 1000;
+        for (Map.Entry<String, ?> x : l.getAll().entrySet()) {
+            Object v = x.getValue();
+            if (v instanceof Long && (Long) v < cut) e.remove(x.getKey());
+        }
+        e.putLong(id, System.currentTimeMillis());
+        e.commit();
+    }
+
+    static final class HttpRes { int code; byte[] body = new byte[0]; }
+
+    private static HttpRes http(String method, String url, String token, byte[] body, int timeoutMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(timeoutMs);
+        c.setRequestMethod(method);
+        if (token != null) c.setRequestProperty("x-print-token", token);
+        if (body != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            OutputStream o = c.getOutputStream();
+            o.write(body);
+            o.close();
+        }
+        HttpRes r = new HttpRes();
+        r.code = c.getResponseCode();
+        InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+        if (in != null) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            r.body = out.toByteArray();
+        }
+        c.disconnect();
+        return r;
+    }
+
+    private static String join(List<String> a) {
+        StringBuilder s = new StringBuilder();
+        for (String x : a) { if (s.length() > 0) s.append(", "); s.append(x); }
+        return s.toString();
+    }
+
+    private static String trimSlash(String s) { return s != null && s.endsWith("/") ? s.substring(0, s.length() - 1) : s; }
+
+    private static String msg(Throwable t) { return t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(); }
+}

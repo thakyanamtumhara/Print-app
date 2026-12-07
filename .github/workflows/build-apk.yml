@@ -45,7 +45,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }}
+        run: ./gradlew testDebugUnitTest assembleDebug -PbuildNumber=${{ github.run_number }}
 
       # Release APK is signed with the persistent upload key so every build
       # installs OVER the previous one (debug builds get a fresh throwaway key

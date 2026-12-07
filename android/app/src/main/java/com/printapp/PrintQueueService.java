@@ -49,6 +49,8 @@ public class PrintQueueService extends Service {
 
     private volatile boolean running = false;
     private Thread worker;
+    private ThermalRelay thermal;
+    private Thread thermalWorker;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private volatile String lastStatus = "starting";
@@ -90,6 +92,12 @@ public class PrintQueueService extends Service {
             }, "printq-poller");
             worker.setDaemon(true);
             worker.start();
+            // 4x6 sticker printer relay: its own thread and sockets, so a stuck
+            // sticker never stalls Brother printing. Off unless thermal.json lists this phone.
+            thermal = new ThermalRelay(this);
+            thermalWorker = new Thread(thermal, "printq-thermal");
+            thermalWorker.setDaemon(true);
+            thermalWorker.start();
         }
         return START_STICKY;
     }
@@ -99,6 +107,8 @@ public class PrintQueueService extends Service {
         serviceRunning = false;
         running = false;
         if (worker != null) worker.interrupt();
+        if (thermal != null) thermal.stop();
+        if (thermalWorker != null) thermalWorker.interrupt();
         releaseLocks();
         super.onDestroy();
     }
@@ -447,7 +457,7 @@ public class PrintQueueService extends Service {
     private void setStatus(String s) {
         lastStatus = s;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) nm.notify(NOTIF_ID, buildNotification(s));
+        if (nm != null) nm.notify(NOTIF_ID, buildNotification(s + ThermalRelay.suffix()));
     }
 
     private void startInForeground(String text) {

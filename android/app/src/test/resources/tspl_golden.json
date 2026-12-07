@@ -1,0 +1,253 @@
+{
+ "cfgs": [
+  {},
+  {
+   "threshold": 140,
+   "blackBit": 1
+  },
+  {
+   "density": 10,
+   "speed": 4,
+   "widthMm": 101.6,
+   "heightMm": 152.4
+  }
+ ],
+ "cases": [
+  {
+   "ci": 0,
+   "w": 1175,
+   "h": 1765,
+   "seed": 7,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 1,
+   "len": 521068,
+   "sha": "c9879e692f4716361a185185ae1baf79c661d976f4b61b19cd9a0b9a6bca1516",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 0,
+   "w": 300,
+   "h": 200,
+   "seed": 8,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 1,
+   "len": 521068,
+   "sha": "976d354168376edca5931bee6c64dcf632f82bafe27a0e48d08bcf37ef5f31ea",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 0,
+   "w": 1300,
+   "h": 1900,
+   "seed": 9,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 1,
+   "len": 521068,
+   "sha": "38ef0d2119dc6e498e464cab6865525434ec0b8de60049bdb1c94cd724e85dab",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 0,
+   "w": 1765,
+   "h": 1175,
+   "seed": 10,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 1,
+   "len": 521068,
+   "sha": "bbc129385302fa29963e27bdc3092301ab6968c445f41ba9dbc761cd19cf80dd",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 1,
+   "w": 1175,
+   "h": 1765,
+   "seed": 7,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 2,
+   "len": 521068,
+   "sha": "ec0b0d90b5bc11ce887c49c1b0d89bf301f7f81ede26a80992a681f180210c2d",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  {
+   "ci": 1,
+   "w": 300,
+   "h": 200,
+   "seed": 8,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 2,
+   "len": 521068,
+   "sha": "b23855636d1248ad1cca509c5d778d73502335cca35bbb8e15716a485b347562",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  {
+   "ci": 1,
+   "w": 1300,
+   "h": 1900,
+   "seed": 9,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 2,
+   "len": 521068,
+   "sha": "c91c074edae1eb16a5baecb6fbe39bfaabe91d70c237f0775a3d721d7ed05f74",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  {
+   "ci": 1,
+   "w": 1765,
+   "h": 1175,
+   "seed": 10,
+   "dw": 1176,
+   "dh": 1772,
+   "copies": 2,
+   "len": 521068,
+   "sha": "9234e2cbf4fcd90f5c0fde60d54c64d1a5866a9978ba7117106481cf3a1df019",
+   "head": "SIZE 100 mm,150 mm\r\nCLS\r\nBITMAP 0,0,147,1772,0,\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  {
+   "ci": 2,
+   "w": 1175,
+   "h": 1765,
+   "seed": 7,
+   "dw": 1200,
+   "dh": 1800,
+   "copies": 3,
+   "len": 540125,
+   "sha": "e1b753dbaa1e44fdd8e0f882f86dda9e5ec1a255354e48fc1fa1e7f80723b789",
+   "head": "SIZE 101.6 mm,152.4 mm\r\nDENSITY 10\r\nSPEED 4\r\nCLS\r\nBITMAP 0,0,150,1800,0,ÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 2,
+   "w": 300,
+   "h": 200,
+   "seed": 8,
+   "dw": 1200,
+   "dh": 1800,
+   "copies": 3,
+   "len": 540125,
+   "sha": "95491270f528ccf8676390fbc545d5e7d9e56b672886f49ada51c7a98d1aec69",
+   "head": "SIZE 101.6 mm,152.4 mm\r\nDENSITY 10\r\nSPEED 4\r\nCLS\r\nBITMAP 0,0,150,1800,0,ÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 2,
+   "w": 1300,
+   "h": 1900,
+   "seed": 9,
+   "dw": 1200,
+   "dh": 1800,
+   "copies": 3,
+   "len": 540125,
+   "sha": "24e1e3f5863224c712567edaf6832934ff27cf002eeb056c312de4c9c8aa12f8",
+   "head": "SIZE 101.6 mm,152.4 mm\r\nDENSITY 10\r\nSPEED 4\r\nCLS\r\nBITMAP 0,0,150,1800,0,ÿÿÿÿÿÿÿÿ"
+  },
+  {
+   "ci": 2,
+   "w": 1765,
+   "h": 1175,
+   "seed": 10,
+   "dw": 1200,
+   "dh": 1800,
+   "copies": 3,
+   "len": 540125,
+   "sha": "3995e2ba47b49e4496830bbc97ebf14eea6a03f2fbf1837604e3e6d49f08cefa",
+   "head": "SIZE 101.6 mm,152.4 mm\r\nDENSITY 10\r\nSPEED 4\r\nCLS\r\nBITMAP 0,0,150,1800,0,ÿÿÿÿÿÿÿÿ"
+  }
+ ],
+ "pages": [
+  {
+   "pw": 283.46,
+   "ph": 425.2,
+   "turn": false,
+   "r": 298
+  },
+  {
+   "pw": 425.2,
+   "ph": 283.46,
+   "turn": true,
+   "r": 298
+  },
+  {
+   "pw": 595,
+   "ph": 842,
+   "turn": false,
+   "r": 142
+  },
+  {
+   "pw": 288,
+   "ph": 432,
+   "turn": false,
+   "r": 294
+  },
+  {
+   "pw": 300,
+   "ph": 185.25,
+   "turn": true,
+   "r": 425
+  },
+  {
+   "pw": 1190,
+   "ph": 842,
+   "turn": true,
+   "r": 100
+  }
+ ],
+ "st": [
+  {
+   "s": "AkBAQEAD",
+   "p": {
+    "raw": "@@@@",
+    "state": "@",
+    "busy": false,
+    "warn": false,
+    "errors": []
+   }
+  },
+  {
+   "s": "eHgCUEBAQAM=",
+   "p": {
+    "raw": "P@@@",
+    "state": "P",
+    "busy": true,
+    "warn": false,
+    "errors": []
+   }
+  },
+  {
+   "s": "AkVAQEAD",
+   "p": {
+    "raw": "E@@@",
+    "state": "E",
+    "busy": false,
+    "warn": false,
+    "errors": [
+     "paused"
+    ]
+   }
+  },
+  {
+   "s": "AkBBQEMD",
+   "p": {
+    "raw": "@A@C",
+    "state": "@",
+    "busy": false,
+    "warn": true,
+    "errors": [
+     "error flags2 3"
+    ]
+   }
+  },
+  {
+   "s": "AkBA",
+   "p": null
+  },
+  {
+   "s": "Z2FyYmFnZQ==",
+   "p": null
+  }
+ ]
+}
