@@ -1,0 +1,12 @@
+{
+  "on": true,
+  "agents": ["phone-govind-godam"],
+  "ip": "192.168.1.32",
+  "port": 9100,
+  "dpi": 300,
+  "widthMm": 100,
+  "heightMm": 150,
+  "threshold": 160,
+  "blackBit": 0,
+  "note": "4x6 sticker printer relay on a godam phone (Ketu 7-Dec-2026: the Mac must not be required). Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother."
+}
