@@ -1,6 +1,6 @@
 {
   "on": true,
-  "agents": ["phone-govind-godam"],
+  "agents": ["phone-camera-stream-wala"],
   "ip": "192.168.1.32",
   "port": 9100,
   "dpi": 300,
@@ -8,5 +8,5 @@
   "heightMm": 150,
   "threshold": 160,
   "blackBit": 0,
-  "note": "4x6 sticker printer relay on a godam phone (Ketu 7-Dec-2026: the Mac must not be required). Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother."
+  "note": "4x6 sticker printer relay on the godam live-camera phone (always at the godam, always on; 8-Dec-2026, was phone-govind-godam). Ketu 7-Dec-2026: the Mac must not be required. ONE phone only: two relays = two printed-ledgers. Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother."
 }
