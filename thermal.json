@@ -5,11 +5,12 @@
     "phone-yogesh"
   ],
   "ip": "192.168.1.52",
+  "name": "B17-D3CD",
   "port": 9100,
   "dpi": 300,
   "widthMm": 100,
   "heightMm": 150,
   "threshold": 160,
   "blackBit": 0,
-  "note": "4x6 sticker printer relay on the godam live-camera phone (always at the godam, always on; 8-Dec-2026, was phone-govind-godam) + Yogesh's phone as a backup (Ketu 10-Dec-2026: \"if Godam mobile is not reachable, then Yogesh mobile could be reachable\"; acts only on Print app build 115+ and the godam Wi-Fi). Ketu 7-Dec-2026: the Mac must not be required. Two phones are safe: the server hands each sticker job to one phone and re-queues only when that phone's heartbeat is dead. Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother."
+  "note": "4x6 sticker printer relay on the godam live-camera phone (always at the godam, always on; 8-Dec-2026, was phone-govind-godam) + Yogesh's phone as a backup (Ketu 10-Dec-2026: \"if Godam mobile is not reachable, then Yogesh mobile could be reachable\"; acts only on Print app build 115+ and the godam Wi-Fi). Ketu 7-Dec-2026: the Mac must not be required. Two phones are safe: the server hands each sticker job to one phone and re-queues only when that phone's heartbeat is dead. Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother. name = the printer's own Wi-Fi name (mDNS, model + last 4 of its MAC 78:9f:38:00:d3:cd): from Print app build 116 the phone finds the printer by it when the address moves (10-Dec-2026 .32 -> .52); older builds ignore it."
 }
