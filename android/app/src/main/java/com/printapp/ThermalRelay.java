@@ -42,7 +42,8 @@ import java.util.TimerTask;
  *
  * Off unless thermal.json (GitHub Pages, read every 5 min) says on AND lists
  * this phone's relay name: staff phones go home to other 192.168.1.x networks.
- * Talks ONLY to the configured sticker address, never to the Brother's, and
+ * Talks ONLY to the configured sticker address, or to the address the printer
+ * announces under its exact thermal.json "name" (StickerFinder), never to the Brother's, and
  * polls the queue ONLY while the sticker printer answers its own status
  * question: a silent relay lets the dashboard send labels straight to the
  * Brother instead of waiting 3 min for a sticker that cannot print.
@@ -54,6 +55,7 @@ final class ThermalRelay implements Runnable {
     private static final long CFG_EVERY_MS = 5 * 60 * 1000;
     private static final long CLAIM_MAX_AGE_MS = 5 * 60 * 1000;
     private static final int IDLE_MS = 4000, DOWN_MS = 15000, OFF_MS = 60000;
+    private static final long FIND_EVERY_MS = 60000, FIND_WAIT_MS = 8000;
 
     static volatile String state = "";
 
@@ -63,6 +65,8 @@ final class ThermalRelay implements Runnable {
     private long cfgAt = 0;
     private String ip;
     private int port;
+    private volatile String found;
+    private long findAt = 0;
 
     ThermalRelay(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
@@ -104,12 +108,26 @@ final class ThermalRelay implements Runnable {
         String agent = agentName(p);
         String why = notEligible(c, p, agent, base, token);
         if (why != null) { state = ""; Log.d(TAG, "idle: " + why); return OFF_MS; }
-        ip = c.optString("ip", "").trim();
+        String cfgIp = c.optString("ip", "").trim();
         port = c.optInt("port", 9100);
-        Talk probe = talk(null, 3000);
-        // The printer's Wi-Fi sometimes misses one status check: ask once more before calling it gone.
-        if (!(probe.ok && probe.st != null)) { Thread.sleep(1500); probe = talk(null, 4000); }
-        if (!(probe.ok && probe.st != null)) {
+        String brother = p.getString("printerIp", "").trim();
+        String name = c.optString("name", "").trim();
+        boolean up = false;
+        // 1. where the printer was last found by its own name (DHCP can move it off thermal.json's address)
+        if (found != null && !found.equals(brother)) { ip = found; up = answers(); if (!up) found = null; }
+        // 2. thermal.json's address
+        if (!up) { ip = cfgIp; up = answers(); }
+        // 3. ask the Wi-Fi for the printer's exact name, at most once a minute while it is missing
+        if (!up && !name.isEmpty() && System.currentTimeMillis() - findAt >= FIND_EVERY_MS) {
+            findAt = System.currentTimeMillis();
+            String hit = StickerFinder.find(ctx, name, brother, FIND_WAIT_MS);
+            if (hit != null && !hit.equals(cfgIp)) {
+                ip = hit;
+                up = answers();
+                if (up) { found = hit; Log.i(TAG, "sticker printer " + name + " found at " + hit); }
+            }
+        }
+        if (!up) {
             // Silent on purpose: no queue poll, so the dashboard sees no sticker relay
             // and prints on the Brother at once.
             state = "sticker printer not answering";
@@ -125,8 +143,15 @@ final class ThermalRelay implements Runnable {
                 return 300;
             }
         }
-        state = "ready";
+        state = found != null ? "ready (" + found + ")" : "ready";
         return IDLE_MS;
+    }
+
+    /** The printer's Wi-Fi sometimes misses one status check: ask once more before calling it gone. */
+    private boolean answers() throws InterruptedException {
+        Talk probe = talk(null, 3000);
+        if (!(probe.ok && probe.st != null)) { Thread.sleep(1500); probe = talk(null, 4000); }
+        return probe.ok && probe.st != null;
     }
 
     /** null when this phone should act as the sticker relay, else the reason it does not. */
