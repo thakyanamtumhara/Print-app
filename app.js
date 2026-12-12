@@ -162,6 +162,38 @@ document.addEventListener('DOMContentLoaded', () => {
   var dashPing = document.getElementById('dashPing');
   var dashStatus = document.getElementById('dashStatus');
 
+  function isA4Page(sz) { return sz && Math.abs(sz[0] - 595.28) < 8 && Math.abs(sz[1] - 841.89) < 8; }
+  function needFit() {
+    if (!pageSizes.length || pageSizes.length !== pageImages.length || pageImages.length > 12) return false;
+    for (var i = 0; i < pageSizes.length; i++) if (!isA4Page(pageSizes[i])) return true;
+    return false;
+  }
+  function turnWide(imgs) {
+    return Promise.all(imgs.map(function (src) {
+      return new Promise(function (ok) {
+        var im = new Image();
+        im.onload = function () {
+          var w = im.naturalWidth, h = im.naturalHeight;
+          if (!(w > h)) { ok(src); return; }
+          try {
+            var c = document.createElement('canvas');
+            c.width = h; c.height = w;
+            var g = c.getContext('2d');
+            g.fillStyle = '#fff'; g.fillRect(0, 0, h, w);
+            g.translate(h, 0);
+            g.rotate(Math.PI / 2);
+            g.drawImage(im, 0, 0, w, h);
+            var out = c.toDataURL('image/jpeg', 0.92);
+            c.width = 0; c.height = 0;
+            ok(out);
+          } catch (e) { ok(src); }
+        };
+        im.onerror = function () { ok(src); };
+        im.src = src;
+      });
+    }));
+  }
+
   var pageImages = [];     // data-URL per PDF/image page (for printing)
   var pageOrientations = []; // 'landscape' | 'portrait' per page
   var contentType = 'label'; // 'label' | 'pdf' | 'image'
@@ -916,7 +948,7 @@ document.addEventListener('DOMContentLoaded', () => {
           var allPagesSelected = selectedImgs.length === pageImages.length;
           var hasOrigPdf = false;
           try { hasOrigPdf = window.AndroidBridge.hasOriginalPdf(); } catch (e) {}
-          if (contentType === 'pdf' && layout === 1 && allPagesSelected && !eraserEverUsed && hasOrigPdf) {
+          if (contentType === 'pdf' && layout === 1 && allPagesSelected && !eraserEverUsed && hasOrigPdf && !needFit()) {
             try {
               console.log('[PRINT-DEBUG] Calling AndroidBridge.printDirectPdf() duplex=' + duplexEnabled);
               window.AndroidBridge.printDirectPdf(1, duplexEnabled);
@@ -937,7 +969,12 @@ document.addEventListener('DOMContentLoaded', () => {
             : selectedImgs;
           console.log('[PRINT-DEBUG] Calling AndroidBridge.printDirect() layout=' + layout
             + ' pages=' + printImgs.length + ' duplex=' + duplexEnabled);
-          window.AndroidBridge.printDirect(JSON.stringify(printImgs), layout, 1, duplexEnabled);
+          var sendDirect = function (imgs) {
+            try { window.AndroidBridge.printDirect(JSON.stringify(imgs), layout, 1, duplexEnabled); }
+            catch (e) { console.error('[PRINT-DEBUG] printDirect failed: ' + e.message); }
+          };
+          if (layout === 1) turnWide(printImgs).then(sendDirect, function () { sendDirect(printImgs); });
+          else sendDirect(printImgs);
         } else {
           // Label path: needs buildPrintArea for the DOM content
           buildPrintArea(selectedImgs, layout);
