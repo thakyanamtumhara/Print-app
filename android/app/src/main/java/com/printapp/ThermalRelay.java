@@ -20,17 +20,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Timer;
-import java.util.TimerTask;
 
 /**
  * 4x6 sticker printer relay on a godam phone, so stickers no longer need the
@@ -56,6 +51,8 @@ final class ThermalRelay implements Runnable {
     private static final long CLAIM_MAX_AGE_MS = 5 * 60 * 1000;
     private static final int IDLE_MS = 4000, DOWN_MS = 15000, OFF_MS = 60000;
     private static final long FIND_EVERY_MS = 60000, FIND_WAIT_MS = 8000;
+    private static final long HEALTH_EVERY_MS = 60000, HEAL_GAP_MS = 10 * 60 * 1000;
+    private static final int RESTART_WAIT_MS = 20000, HANDSHAKE_MS = 2500, BUSY_TRIES = 6;
 
     static volatile String state = "";
 
@@ -67,6 +64,7 @@ final class ThermalRelay implements Runnable {
     private int port;
     private volatile String found;
     private long findAt = 0;
+    private long healthAt = 0, healAt = 0;
 
     ThermalRelay(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
@@ -133,6 +131,11 @@ final class ThermalRelay implements Runnable {
             state = "sticker printer not answering";
             return DOWN_MS;
         }
+        if (System.currentTimeMillis() - healthAt >= HEALTH_EVERY_MS) {
+            healthAt = System.currentTimeMillis();
+            Integer w = link().fullStatus(3000);
+            if (w != null && (w & StickerLink.INSTRUCTION_ERROR) != 0) heal(base, token, "found while idle", w);
+        }
         HttpRes r = http("GET", base + "/api/print/next?agent=" + URLEncoder.encode(agent, "UTF-8")
                 + "&dev=thermal&pstate=ok", token, null, 12000);
         if (r.code == 401 || r.code == 403) { state = "bad token"; return DOWN_MS; }
@@ -149,8 +152,8 @@ final class ThermalRelay implements Runnable {
 
     /** The printer's Wi-Fi sometimes misses one status check: ask once more before calling it gone. */
     private boolean answers() throws InterruptedException {
-        Talk probe = talk(null, 3000);
-        if (!(probe.ok && probe.st != null)) { Thread.sleep(1500); probe = talk(null, 4000); }
+        StickerLink.Talk probe = link().ask(3000);
+        if (!(probe.ok && probe.st != null)) { Thread.sleep(1500); probe = link().ask(4000); }
         return probe.ok && probe.st != null;
     }
 
@@ -233,7 +236,7 @@ final class ThermalRelay implements Runnable {
             ack(base, token, id, claimedAt, false, "render failed: " + msg(e), false, false);
             return;
         }
-        Talk pre = talk(null, 5000);
+        StickerLink.Talk pre = link().ask(5000);
         if (!pre.ok || pre.st == null) {
             ack(base, token, id, claimedAt, false, "printer not answering: " + (pre.why != null ? pre.why : "no status reply"), true, true);
             return;
@@ -243,7 +246,27 @@ final class ThermalRelay implements Runnable {
             ack(base, token, id, claimedAt, false, "printer: " + join(pre.st.errors), true, true);
             return;
         }
-        Talk out = talk(job, 20000 + (int) Math.ceil(job.length / 100000.0) * 5000);
+        Integer full = link().fullStatus(3000);
+        if (full != null && (full & StickerLink.INSTRUCTION_ERROR) != 0) {
+            heal(base, token, "found before #" + odid, full);
+            if (!answers()) {
+                ack(base, token, id, claimedAt, false, "printer restarting (red light): not sent, tried again", true, true);
+                return;
+            }
+        }
+        int waitMs = 20000 + (int) Math.ceil(job.length / 100000.0) * 5000;
+        StickerLink.Talk out = null;
+        for (int i = 0; i < BUSY_TRIES; i++) {
+            out = link().send(job, waitMs, HANDSHAKE_MS);
+            if (!out.busy) break;
+            state = "waiting: printer busy with another phone";
+            Thread.sleep(1500L + 500L * i);
+        }
+        if (out.busy) {
+            // Only a status question reached a connection the printer did not serve: nothing printed.
+            ack(base, token, id, claimedAt, false, "printer busy with another phone: not sent, tried again", true, true);
+            return;
+        }
         if (!out.connected) {
             // Never connected, so not one byte reached the printer: safe to try again.
             ack(base, token, id, claimedAt, false, "send failed: " + out.why, true, false);
@@ -252,23 +275,27 @@ final class ThermalRelay implements Runnable {
         if (!out.sent) {
             // Connected, then broke during the send: some stickers may have printed.
             // Never requeue (it would print them twice); a person checks and reprints.
+            // The half sticker left in the printer would turn the next bytes into a wrong
+            // command (red light), so restart it.
             ledgerAdd(id);
             List<String> w = new ArrayList<>();
             w.add("connection broke during a print");
             report(base, token, w);
+            heal(base, token, "connection broke during #" + odid, null);
             ack(base, token, id, claimedAt, false, "connection broke while sending: check the stickers, reprint what is missing", false, false);
             return;
         }
         // Every byte went out: never requeue from here.
         ledgerAdd(id);
         if (!out.ok) {
+            heal(base, token, "connection broke after #" + odid, null);
             ack(base, token, id, claimedAt, false, "sent, but the printer connection broke: check the stickers, reprint from PrnQ if missing", false, false);
             return;
         }
         Tspl.Status st = out.st;
         for (int i = 0; i < 90 && st != null && st.busy; i++) {
             Thread.sleep(1000);
-            Talk q = talk(null, 3000);
+            StickerLink.Talk q = link().ask(3000);
             st = q.ok ? q.st : null;
         }
         List<String> words = st != null ? st.errors : new ArrayList<String>();
@@ -337,54 +364,53 @@ final class ThermalRelay implements Runnable {
         }
     }
 
-    static final class Talk { boolean ok, connected, sent; Tspl.Status st; String why; }
-
-    private static final Timer DOG = new Timer("thermal-dog", true);
+    private StickerLink link() { return new StickerLink(ip, port); }
 
     /**
-     * One TCP conversation with the sticker printer: optional payload, then
-     * "<ESC>!S" + CRLF. ok = connected (st = parsed answer or null); a watchdog
-     * closes the socket at the deadline so a stalled write can never hang.
+     * Clears the printer's latched "Instruction error" (red ERROR light) with the
+     * setup tool's own Restart. seen = the full status word that showed it, or
+     * null after a broken send (restart anyway: the half sticker in the printer
+     * would make the next one a wrong command). Never while it prints, at most
+     * once in 10 min per phone, and every restart is reported to the dashboard.
      */
-    private Talk talk(byte[] payload, int waitMs) {
-        final Talk t = new Talk();
-        t.sent = payload == null || payload.length == 0;
-        final Socket s = new Socket();
-        TimerTask dog = new TimerTask() { @Override public void run() { try { s.close(); } catch (IOException ignored) {} } };
-        DOG.schedule(dog, waitMs + 500);
-        try {
-            s.connect(new InetSocketAddress(ip, port), Math.min(waitMs, 5000));
-            t.connected = true;
-            s.setSoTimeout(waitMs);
-            OutputStream o = s.getOutputStream();
-            if (payload != null && payload.length > 0) { o.write(payload); o.flush(); t.sent = true; }
-            o.write(Tspl.STATUS_ASK);
-            o.flush();
-            InputStream in = s.getInputStream();
-            byte[] buf = new byte[256];
-            int len = 0;
-            while (len < buf.length) {
-                int n = in.read(buf, len, buf.length - len);
-                if (n < 0) break;
-                len += n;
-                Tspl.Status st = Tspl.parseStatus(buf, len);
-                if (st != null) { t.ok = true; t.st = st; return t; }
-            }
-            t.ok = true;
-            t.st = Tspl.parseStatus(buf, len);
-            return t;
-        } catch (SocketTimeoutException e) {
-            if (t.connected) { t.ok = true; return t; }
-            t.why = "timeout";
-            t.sent = false;
-            return t;
-        } catch (IOException e) {
-            t.ok = false;
-            t.why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            return t;
-        } finally {
-            dog.cancel();
-            try { s.close(); } catch (IOException ignored) {}
+    private void heal(String base, String token, String why, Integer seen) throws InterruptedException {
+        StickerLink l = link();
+        Integer w = seen;
+        if (w == null) w = l.fullStatus(3000);
+        for (int i = 0; i < 20 && w != null && (w & StickerLink.PRINTING) != 0; i++) {
+            Thread.sleep(1000);
+            Integer x = l.fullStatus(3000);
+            if (x != null) w = x;
+        }
+        boolean red = w != null && (w & StickerLink.INSTRUCTION_ERROR) != 0;
+        List<String> r = new ArrayList<>();
+        if (w != null && (w & StickerLink.PRINTING) != 0) {
+            if (red) { r.add("instruction error (red light): not restarted, still printing"); report(base, token, r); }
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - healAt < HEAL_GAP_MS) {
+            if (red) { r.add("instruction error (red light): not restarted, already restarted in the last 10 min"); report(base, token, r); }
+            return;
+        }
+        healAt = now;
+        state = "restarting the sticker printer";
+        boolean sent = l.restart(3000);
+        Log.w(TAG, "restart " + (sent ? "sent" : "NOT sent") + " (" + why + (red ? ", red light" : "") + ")");
+        if (!sent) { r.add("restart could not be sent (" + why + ")"); report(base, token, r); return; }
+        Thread.sleep(RESTART_WAIT_MS);
+        boolean back = false;
+        for (int i = 0; i < 10 && !back; i++) { back = answers(); if (!back) Thread.sleep(3000); }
+        Integer after = back ? l.fullStatus(3000) : null;
+        String how = after == null ? "no full status after it"
+                : (after & StickerLink.INSTRUCTION_ERROR) != 0 ? "red light STILL on" : "OK";
+        Log.w(TAG, "restart done: back=" + back + " " + how);
+        if (back && after != null && (after & StickerLink.INSTRUCTION_ERROR) == 0) {
+            r.add("restarted by itself (" + why + (red ? ", red light" : "") + "): OK");
+            report(base, token, 3, r);
+        } else {
+            r.add("restarted by itself (" + why + "): " + (back ? how : "printer not back yet"));
+            report(base, token, r);
         }
     }
 
@@ -407,10 +433,14 @@ final class ThermalRelay implements Runnable {
     }
 
     private void report(String base, String token, List<String> reasons) {
+        report(base, token, reasons.isEmpty() ? 3 : 5, reasons);
+    }
+
+    private void report(String base, String token, int pstate, List<String> reasons) {
         try {
             JSONObject b = new JSONObject();
             b.put("dev", "thermal");
-            b.put("state", reasons.isEmpty() ? 3 : 5);
+            b.put("state", pstate);
             JSONArray a = new JSONArray();
             for (String x : reasons) a.put(x);
             b.put("reasons", a);
