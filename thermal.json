@@ -1,10 +1,9 @@
 {
   "on": true,
   "agents": [
-    "phone-camera-stream-wala",
-    "phone-yogesh"
+    "phone-camera-stream-wala"
   ],
-  "ip": "192.168.1.52",
+  "ip": "192.168.1.69",
   "name": "B17-D3CD",
   "port": 9100,
   "dpi": 300,
@@ -12,5 +11,5 @@
   "heightMm": 150,
   "threshold": 160,
   "blackBit": 0,
-  "note": "4x6 sticker printer relay on the godam live-camera phone (always at the godam, always on; 8-Dec-2026, was phone-govind-godam) + Yogesh's phone as a backup (Ketu 10-Dec-2026: \"if Godam mobile is not reachable, then Yogesh mobile could be reachable\"; acts only on Print app build 115+ and the godam Wi-Fi). Ketu 7-Dec-2026: the Mac must not be required. Two phones are safe: the server hands each sticker job to one phone and re-queues only when that phone's heartbeat is dead. Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother. name = the printer's own Wi-Fi name (mDNS, model + last 4 of its MAC 78:9f:38:00:d3:cd): from Print app build 116 the phone finds the printer by it when the address moves (10-Dec-2026 .32 -> .52); older builds ignore it."
+  "note": "4x6 sticker printer relay on the godam live-camera phone (always at the godam, always on). 14-Dec-2026: phone-yogesh taken OFF the list for now: the printer serves ONE phone at a time, and when the server gave two stickers to the two phones at once (13:08 #20667 camera + #20562 Yogesh) the second one broke halfway and the leftover data latched the printer's red INSTRUCTION ERROR light (also 10-Dec 16:26 and 14-Dec 12:59, all three on phone-yogesh). Put phone-yogesh back (Ketu's 10-Dec backup ask: \"if Godam mobile is not reachable, then Yogesh mobile could be reachable\") only when BOTH phones run Print app build 118+ (one connection per job + self-restart on instruction error). Only the phones listed in agents act. Off: set on to false. ip = the sticker printer on the godam router, never the Brother (DHCP moves it: .32 -> .52 -> .69 on 14-Dec). name = the printer's own Wi-Fi name (mDNS, model + last 4 of its MAC 78:9f:38:00:d3:cd): from build 116 the phone finds the printer by it when the address moves."
 }
