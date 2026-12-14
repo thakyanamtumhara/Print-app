@@ -382,9 +382,16 @@ final class ThermalRelay implements Runnable {
             Integer x = l.fullStatus(3000);
             if (x != null) w = x;
         }
-        boolean red = w != null && (w & StickerLink.INSTRUCTION_ERROR) != 0;
         List<String> r = new ArrayList<>();
-        if (w != null && (w & StickerLink.PRINTING) != 0) {
+        if (w == null) {
+            // Status unreadable = this phone is not the one the printer is serving (or it is
+            // gone): a restart now could cut another phone's sticker mid-print. Never blind.
+            r.add("not restarted (" + why + "): printer status could not be read");
+            report(base, token, r);
+            return;
+        }
+        boolean red = (w & StickerLink.INSTRUCTION_ERROR) != 0;
+        if ((w & StickerLink.PRINTING) != 0) {
             if (red) { r.add("instruction error (red light): not restarted, still printing"); report(base, token, r); }
             return;
         }
