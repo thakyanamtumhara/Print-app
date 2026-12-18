@@ -125,6 +125,8 @@ public class PrintQueueService extends Service {
                 if (base.isEmpty() || token.isEmpty() || printerIp.isEmpty()) {
                     setStatus("Print queue: not configured");
                     sleep = ERROR_BACKOFF_MS;
+                } else if (!printerReachableNow(printerIp) && findMovedPrinter(prefs, printerIp) != null) {
+                    sleep = 500;
                 } else if (!printerReachableNow(printerIp)) {
                     // Several phones can carry this relay. One that can't reach
                     // the printer (left the godam WiFi / printer off) must not
@@ -303,6 +305,32 @@ public class PrintQueueService extends Service {
             try { s.close(); } catch (Throwable ignored) {}
         }
         return lastProbeOk;
+    }
+
+    private long lastFindAt = 0;
+
+    /**
+     * The saved Brother does not answer: look for a Brother on this Wi-Fi by
+     * mDNS (at most once a minute) and save it when it really takes PWG raster.
+     * A printer IP typed by hand in Settings is never replaced.
+     */
+    private String findMovedPrinter(SharedPreferences prefs, String printerIp) {
+        if ("manual".equals(prefs.getString("printerIpSource", ""))) return null;
+        long now = System.currentTimeMillis();
+        if (now - lastFindAt < 60000) return null;
+        lastFindAt = now;
+        try {
+            String ip = PrinterFinder.find(this, 4000);
+            if (ip == null || ip.equals(printerIp)) return null;
+            IppClient.Response caps = new IppClient(ip).getPrinterAttributes();
+            if (!caps.ok() || !caps.hasValue("document-format-supported", "image/pwg-raster")) return null;
+            prefs.edit().putString("printerIp", ip).putString("printerIpSource", "nsd").apply();
+            lastProbeAt = 0;
+            setStatus("Print queue: printer found at " + ip);
+            return ip;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** Ack with retries — a lost ack would otherwise re-queue (and re-print) the job. */

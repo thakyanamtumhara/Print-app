@@ -48,6 +48,11 @@ public final class RasterPrintEngine {
 
     private RasterPrintEngine() {}
 
+    /** Back pages are turned 180 unless the printer says it wants them as they are (new DCP-L2605DW: "normal"; old HL-B2080DW: "rotated"). */
+    static boolean turnBack(boolean duplex, String sheetBack) {
+        return duplex && !"normal".equals(sheetBack == null ? "" : sheetBack.trim());
+    }
+
     public static Result printPdf(Context ctx, byte[] pdfBytes, String host, String jobName,
                                   boolean duplex, int copies, Progress cb) {
         Result res = new Result();
@@ -63,6 +68,7 @@ public final class RasterPrintEngine {
             if (!caps.hasValue("document-format-supported", "image/pwg-raster"))
                 throw new IOException("printer does not support PWG raster (formats: "
                         + caps.attrs.get("document-format-supported") + ")");
+            final boolean flipBack = turnBack(duplex, caps.first("pwg-raster-document-sheet-back"));
 
             pdfFile = File.createTempFile("job", ".pdf", ctx.getCacheDir());
             FileOutputStream fo = new FileOutputStream(pdfFile);
@@ -84,7 +90,7 @@ public final class RasterPrintEngine {
                 renderFitA4(page, bmp);
                 page.close();
                 toGray600(bmp, gray);
-                if (duplex && (i % 2) == 1) PwgRasterEncoder.rotate180(gray);
+                if (flipBack && (i % 2) == 1) PwgRasterEncoder.rotate180(gray);
                 if (cb != null) cb.onProgress("encode", i + 1, total);
                 PwgRasterEncoder.writePage(out, gray, PW, PH, PRINT_DPI, duplex, total);
             }
@@ -156,6 +162,7 @@ public final class RasterPrintEngine {
             if (!caps.ok()) throw new IOException("printer not responding to IPP on " + host);
             if (!caps.hasValue("document-format-supported", "image/pwg-raster"))
                 throw new IOException("printer does not support PWG raster");
+            final boolean flipBack = turnBack(duplex, caps.first("pwg-raster-document-sheet-back"));
 
             pwgFile = File.createTempFile("job", ".pwg", ctx.getCacheDir());
             out = new BufferedOutputStream(new FileOutputStream(pwgFile), 256 * 1024);
@@ -173,7 +180,7 @@ public final class RasterPrintEngine {
                 Matrix m = fitCenter(src.getWidth(), src.getHeight(), RW, RH);
                 canvas.drawBitmap(src, m, paint);
                 toGray600(canvasBmp, gray);
-                if (duplex && (i % 2) == 1) PwgRasterEncoder.rotate180(gray);
+                if (flipBack && (i % 2) == 1) PwgRasterEncoder.rotate180(gray);
                 PwgRasterEncoder.writePage(out, gray, PW, PH, PRINT_DPI, duplex, total);
             }
             out.close();
